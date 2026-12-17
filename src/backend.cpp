@@ -39,6 +39,16 @@ QString kindOf(QNetworkReply *reply) {
     return reply->request().attribute(QNetworkRequest::User).toString();
 }
 
+// The bar width a span deserves: a quarter is still daily, a year weekly, and
+// anything longer monthly. Frankfurter accepts only week and month.
+QString groupFor(int span) {
+    if (span > 450)
+        return QStringLiteral("month");
+    if (span > 90)
+        return QStringLiteral("week");
+    return {};
+}
+
 // Far enough back to cover any pair Frankfurter has; a range picker clamps to
 // what /coverage reports for the base currency.
 QDate earliestAllowed(const QString &iso) {
@@ -209,6 +219,10 @@ QString Backend::symbolOf(const QString &code) const {
     return m_info.value(code).value("symbol").toString();
 }
 
+QString Backend::providerName(const QString &key) const {
+    return m_providerNames.value(key, key);
+}
+
 QString Backend::startOf(const QString &code) const {
     return m_info.value(code).value("start").toString();
 }
@@ -293,6 +307,9 @@ void Backend::fetch() {
     QUrlQuery query;
     query.addQueryItem("base", m_base);
     query.addQueryItem("quotes", quotes.join(','));
+    // One bank's rates instead of the aggregate over all of them.
+    if (!m_providerFilter.isEmpty())
+        query.addQueryItem("providers", m_providerFilter);
 
     QDate from, to;
     if (m_mode == QLatin1String("snapshot")) {
@@ -315,11 +332,12 @@ void Backend::fetch() {
         query.addQueryItem("from", from.toString(Qt::ISODate));
     }
 
-    // Daily bars while there are few enough to draw, one bar a month past a
-    // quarter: a five-year range is 60 points rather than 1300.
+    // Daily bars while there are few enough to draw, one a week past a
+    // quarter, one a month past a year: sixty points reads better than 1300.
     const int span = from.isValid() && to.isValid() ? from.daysTo(to) : m_rangeDays;
-    if (m_mode != QLatin1String("snapshot") && span > 90)
-        query.addQueryItem("group", "month");
+    const QString group = groupFor(span);
+    if (m_mode != QLatin1String("snapshot") && !group.isEmpty())
+        query.addQueryItem("group", group);
     url.setQuery(query);
     m_windowStart = from;
 
@@ -384,18 +402,39 @@ void Backend::readProviders(const QByteArray &body) {
     for (const QJsonValue &entry : all) {
         const QJsonObject object = entry.toObject();
         const QString key = object.value("key").toString();
-        if (!key.isEmpty())
-            m_providerNames.insert(key, object.value("name").toString());
+        if (key.isEmpty())
+            continue;
+        const QString name = object.value("name").toString();
+        m_providerNames.insert(key, name);
+        // The list carries what the detail endpoint would say, so the sources
+        // pane can name a bank's rate type and country without a request each.
+        m_providerDetails.insert(key, QVariantMap{
+            {"name", name},
+            {"rateType", object.value("rate_type").toString()},
+            {"country", object.value("country_code").toString()},
+        });
     }
     // A sources pane opened before the names arrived learns them now.
     if (!m_sources.isEmpty()) {
         QVariantList sources = m_sources.value("list").toList();
         for (QVariant &entry : sources) {
             QVariantMap source = entry.toMap();
+            const QVariantMap detail = m_providerDetails.value(source.value("key").toString());
             source["name"] = m_providerNames.value(source.value("key").toString(),
                                                    source.value("key").toString());
+            source["rateType"] = detail.value("rateType").toString();
+            source["country"] = detail.value("country").toString();
             entry = source;
         }
+        // Names only arrive now, so the list is ordered by them now rather
+        // than by the bare keys it was built with.
+        std::sort(sources.begin(), sources.end(), [](const QVariant &a, const QVariant &b) {
+            const QString left = a.toMap().value("name").toString();
+            const QString right = b.toMap().value("name").toString();
+            // A list of banks reads alphabetically, not by ASCII, where every
+            // capital comes before every lowercase letter.
+            return left.compare(right, Qt::CaseInsensitive) < 0;
+        });
         m_sources["list"] = sources;
         emit sourcesChanged();
     }
@@ -426,7 +465,9 @@ void Backend::read(const QByteArray &body) {
     m_loaded = true;
     m_updated = QTime::currentTime().toString("HH:mm:ss");
     rebuildRows();
-    setStatus("live", QString::number(m_rows.size()));
+    setStatus(m_providerFilter.isEmpty() ? "live" : "live-provider",
+              m_providerFilter.isEmpty() ? QString::number(m_rows.size())
+                                         : QString::number(m_rows.size()) + ',' + m_providerFilter);
 }
 
 void Backend::rebuildRows() {
@@ -545,6 +586,16 @@ void Backend::copyCsv() {
     setStatus("copied-csv");
 }
 
+void Backend::setProviderFilter(const QString &key) {
+    if (key == m_providerFilter)
+        return;
+    m_providerFilter = key;
+    emit providerFilterChanged();
+    savePreference("provider", key);
+    // A different source set answers differently: refetch rather than relabel.
+    fetch();
+}
+
 void Backend::loadSources(const QString &quote) {
     if (quote.isEmpty() || quote == m_base)
         return;
@@ -584,9 +635,16 @@ void Backend::readSources(const QByteArray &body) {
             continue;
         if (!published.isEmpty() && published < date)
             stale.insert(key);
+        // The list payload carries the bank's own description; fall back to the
+        // name endpoint, then to the bare key.
+        const QVariantMap detail = m_providerDetails.value(key);
         list.append(QVariantMap{
             {"key", key},
-            {"name", m_providerNames.value(key, key)},
+            {"name", detail.value("name").toString().isEmpty()
+                         ? m_providerNames.value(key, key)
+                         : detail.value("name").toString()},
+            {"rateType", detail.value("rateType").toString()},
+            {"country", detail.value("country").toString()},
             {"date", published},
             {"rate", provider.value("rate").toDouble()},
             {"rateText", formatRate(provider.value("rate").toDouble())},
@@ -594,7 +652,11 @@ void Backend::readSources(const QByteArray &body) {
         });
     }
     std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value("name").toString() < b.toMap().value("name").toString();
+        const QString left = a.toMap().value("name").toString();
+            const QString right = b.toMap().value("name").toString();
+            // A list of banks reads alphabetically, not by ASCII, where every
+            // capital comes before every lowercase letter.
+            return left.compare(right, Qt::CaseInsensitive) < 0;
     });
     m_sources = QVariantMap{
         {"quote", m_sourcesQuote},

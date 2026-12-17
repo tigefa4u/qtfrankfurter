@@ -28,7 +28,6 @@ Then open **qtfrankfurter** from the app launcher, or run `qtfrankfurter`.
 | E | Copy every rate as CSV |
 | S | Show where the selected rate comes from |
 | Ctrl+1 / Ctrl+2 | Overview / Conversion |
-| Ctrl+1 / Ctrl+2 | Overview / Conversion |
 | ? or F1 | Show or hide the shortcuts |
 | Q | Quit |
 
@@ -37,10 +36,10 @@ Double-clicking a row copies its rate. The window follows the Omarchy theme's co
 ## What it does
 
 - A frameless window with the accent frame, a workspace sidebar, and a monospace title, following the Omarchy theme's colours, light or dark.
-- **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day/1-year/5-year trend line; past 90 days Frankfurter is asked for monthly bars (`group=month`), so a five-year range stays a readable 60 points. **Conversion** turns one amount into every pair.
+- **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day/1-year/5-year trend line; past a quarter Frankfurter is asked for weekly bars (`group=week`), and past a year for monthly ones (`group=month`), so a five-year range stays a readable 60 points. **Conversion** turns one amount into every pair.
 - The base currency, the range, the watched pairs, and the page persist between runs (`~/.config/qtfrankfurter/settings.ini`). Ships English, Danish, and Indonesian; it follows the Omarchy language live.
-- **Sources** (`S`) names the central banks behind the selected pair's rate, with each bank's own date: a source that published a day earlier than the aggregate is flagged `older`, never passed off as today's.
-- **Show** picks what the table answers for: the latest range, **one date** (`/rates?date=`), or an explicit **from-to span** (`/rates?from=&to=`), which groups by month past a quarter.
+- **Sources** (`S`) names the central banks behind the selected pair's rate, each with the rate type it publishes (reference, transaction, indicative) and its country, plus its own date: a source that published a day earlier than the aggregate is flagged `older`, never passed off as today's. Choosing a bank shows the table in that bank's numbers (`providers=`, the status line names it); clearing the filter returns to the aggregate.
+- **Show** picks what the table answers for: the latest range, **one date** (`/rates?date=`), or an explicit **from-to span** (`/rates?from=&to=`), which groups by week past a quarter and by month past a year.
 - Each currency's symbol comes from `/currency/{code}`, so the conversion reads `Rp 18,428` rather than a bare number, and a pair whose history starts after the window says so instead of drawing a flat line.
 - The range picker starts where `/coverage` says the base currency's history begins, so it never offers years that come back empty.
 - Says what went wrong in the window when the network or the response fails, instead of showing stale numbers as if they were new.

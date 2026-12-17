@@ -321,9 +321,10 @@ private slots:
         QVERIFY(lines.contains("2026-12-16,USD,EUR,0.900000"));
     }
 
-    void backendGroupsLongRangesByMonth() {
-        // Past 90 days, one bar a month keeps a five-year range light; inside
-        // it, every day is asked for so a three-month trend stays truthful.
+    void backendGroupsLongRangesByBarWidth() {
+        // Past a quarter one bar a week keeps a year light, past a year one a
+        // month keeps five years light; inside a quarter, every day is asked
+        // for so a three-month trend stays truthful.
         QTemporaryDir dir;
         RatesServer server;
         server.respond(kRates);
@@ -335,6 +336,11 @@ private slots:
 
         server.clearPaths();
         backend.setRangeDays(365);
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
+        QVERIFY(server.lastPathFor("/rates?").contains("group=week"));
+
+        server.clearPaths();
+        backend.setRangeDays(1825);
         QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
         QVERIFY(server.lastPathFor("/rates?").contains("group=month"));
     }
@@ -441,7 +447,7 @@ private slots:
         QString path = server.lastPathFor("/rates?");
         QVERIFY(path.contains("from=2025-01-01"));
         QVERIFY(path.contains("to=2025-12-31"));
-        QVERIFY(path.contains("group=month"));
+        QVERIFY(path.contains("group=week"));
 
         // Ten days is short enough to keep every day.
         backend.setDateFrom("2026-12-01");
@@ -480,6 +486,77 @@ private slots:
         QTRY_VERIFY(server.lastPathFor("/currency/IDR").size() > 0);
         // Only the base and the watched pairs are asked about.
         QVERIFY(server.lastPathFor("/currency/ZWL").isEmpty());
+    }
+
+    void backendGroupsAQuarterByWeek() {
+        // Past a quarter and inside a year, weekly bars; past a year, monthly.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/missing.json");
+
+        backend.setMode("range");
+        backend.setDateFrom("2025-01-01");
+        backend.setDateTo("2025-06-30");
+        QTRY_VERIFY(server.lastPathFor("/rates?").contains("group=week"));
+        QVERIFY(!server.lastPathFor("/rates?").contains("group=month"));
+
+        backend.setDateTo("2026-06-30");
+        QTRY_VERIFY(server.lastPathFor("/rates?").contains("group=month"));
+    }
+
+    void backendShowsOneBankAndTheAggregate() {
+        // Choosing a bank sends providers=, and the status line says whose
+        // rates these are; clearing it asks for the aggregate again.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.route("/providers", R"([{"key":"BI","name":"Bank Indonesia","country_code":"ID","rate_type":"transaction"}])");
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/missing.json");
+
+        QSignalSpy spy(&backend, &Backend::providerFilterChanged);
+        backend.setProviderFilter("BI");
+        QTRY_VERIFY(server.lastPathFor("/rates?").contains("providers=BI"));
+        QCOMPARE(backend.providerFilter(), QString("BI"));
+        QCOMPARE(spy.count(), 1);
+        QTRY_COMPARE(backend.statusCode(), QString("live-provider"));
+        QCOMPARE(backend.statusDetail(), QString("2,BI"));
+
+        backend.setProviderFilter("");
+        QTRY_VERIFY(!server.lastPathFor("/rates?").contains("providers="));
+        QCOMPARE(backend.statusCode(), QString("live"));
+        QCOMPARE(spy.count(), 2);
+    }
+
+    void sourcesCarryRateTypeAndCountry() {
+        // The list payload already carries what the detail endpoint would say,
+        // so each source arrives with its rate type and country.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.route("/providers", R"([
+            {"key":"BI","name":"Bank Indonesia","country_code":"ID","rate_type":"transaction"},
+            {"key":"BOC","name":"Bank of China","country_code":"CN","rate_type":"reference"}
+        ])");
+        server.route("/rate/", R"({"date":"2026-12-17","base":"USD","quote":"IDR","rate":18418,
+            "providers":[{"key":"BI","date":"2026-12-17","rate":18417},
+                         {"key":"BOC","date":"2026-12-17","rate":18400}]})");
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/missing.json");
+        // The pane orders by name, so the names have to be in before it opens.
+        QTRY_COMPARE(backend.providerName("BI"), QString("Bank Indonesia"));
+
+        backend.loadSources("IDR");
+        QTRY_COMPARE(backend.sources().value("count").toInt(), 2);
+        const QVariantList list = backend.sources().value("list").toList();
+        // "Bank Indonesia" sorts before "Bank of China": the comparison runs
+        // past "Bank " to "I" and "of".
+        QCOMPARE(list.at(0).toMap().value("name").toString(), QString("Bank Indonesia"));
+        QCOMPARE(list.at(0).toMap().value("rateType").toString(), QString("transaction"));
+        QCOMPARE(list.at(0).toMap().value("country").toString(), QString("ID"));
+        QCOMPARE(list.at(1).toMap().value("name").toString(), QString("Bank of China"));
+        QCOMPARE(list.at(1).toMap().value("rateType").toString(), QString("reference"));
+        QCOMPARE(list.at(1).toMap().value("country").toString(), QString("CN"));
+        QCOMPARE(backend.providerName("BI"), QString("Bank Indonesia"));
     }
 
     void themeFallsBack() {

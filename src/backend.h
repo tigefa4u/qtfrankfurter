@@ -42,6 +42,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap sources READ sources NOTIFY sourcesChanged)
     Q_PROPERTY(QString sourcesQuote READ sourcesQuote NOTIFY sourcesChanged)
     Q_PROPERTY(bool sourcesBusy READ sourcesBusy NOTIFY sourcesChanged)
+    // The bank whose rates the table shows, or empty for the aggregate.
+    Q_PROPERTY(QString providerFilter READ providerFilter WRITE setProviderFilter NOTIFY providerFilterChanged)
 
 public:
     // Tests pass a server and a catalog of their own; the app uses Frankfurter
@@ -75,6 +77,8 @@ public:
     QVariantMap sources() const { return m_sources; }
     QString sourcesQuote() const { return m_sourcesQuote; }
     bool sourcesBusy() const { return m_sourcesReply != nullptr; }
+    QString providerFilter() const { return m_providerFilter; }
+    void setProviderFilter(const QString &key);
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void addTarget(const QString &code);
@@ -86,6 +90,7 @@ public:
     Q_INVOKABLE QString nameOf(const QString &code) const;
     Q_INVOKABLE QString symbolOf(const QString &code) const;
     Q_INVOKABLE QString startOf(const QString &code) const;
+    Q_INVOKABLE QString providerName(const QString &key) const;
     Q_INVOKABLE QString csv() const;
     Q_INVOKABLE QString preference(const QString &key, const QString &fallback = {}) const;
     Q_INVOKABLE void savePreference(const QString &key, const QString &value);
@@ -101,6 +106,7 @@ signals:
     void coverageChanged();
     void datesChanged();
     void sourcesChanged();
+    void providerFilterChanged();
 
 private:
     void setStatus(const QString &code, const QString &detail = {});
@@ -152,6 +158,9 @@ private:
     // The provider endpoint's names, fetched once, so the sources pane can say
     // which central bank a key is.
     QHash<QString, QString> m_providerNames;
+    // Name, rate type, and country per provider key, from /providers.
+    QHash<QString, QVariantMap> m_providerDetails;
+    QString m_providerFilter;
     QVariantMap m_sources;
     QString m_sourcesQuote;
     QNetworkReply *m_sourcesReply = nullptr;

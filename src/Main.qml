@@ -68,8 +68,11 @@ ApplicationWindow {
         if (backend.rangeDays > 365)
             return qsTr("Base %1 · %2-year history · monthly averages")
                 .arg(backend.base).arg(Math.round(backend.rangeDays / 365));
-        if (backend.rangeDays > 90)
+        if (backend.rangeDays > 450)
             return qsTr("Base %1 · %2-day history · monthly averages")
+                .arg(backend.base).arg(backend.rangeDays);
+        if (backend.rangeDays > 90)
+            return qsTr("Base %1 · %2-day history · weekly averages")
                 .arg(backend.base).arg(backend.rangeDays);
         return qsTr("Base %1 · %2-day history · daily reference rates")
             .arg(backend.base).arg(backend.rangeDays);
@@ -79,9 +82,18 @@ ApplicationWindow {
         if (!isFinite(days) || days < 0)
             return qsTr("daily reference rates");
         const count = Math.round(days / 86400000);
-        if (count > 90)
+        if (count > 450)
             return qsTr("monthly averages");
+        if (count > 90)
+            return qsTr("weekly averages");
         return qsTr("daily reference rates");
+    }
+    function pickProvider(key) {
+        backend.providerFilter = key;
+        sourcesDialog.close();
+    }
+    function providerName(key) {
+        return backend.providerName(key);
     }
     function goTo(page) {
         win.page = page;
@@ -97,6 +109,10 @@ ApplicationWindow {
         case "fetching": return qsTr("Fetching rates")
         case "malformed": return qsTr("Malformed response")
         case "live": return qsTr("Live · %1 pairs").arg(backend.statusDetail)
+        case "live-provider": {
+            const parts = backend.statusDetail.split(",");
+            return qsTr("Live · %1 pairs · from %2").arg(parts[0]).arg(win.providerName(parts[1]));
+        }
         case "unknown-currency": return qsTr("Unknown currency %1").arg(backend.statusDetail)
         case "already-shown": return qsTr("%1 is already shown").arg(backend.statusDetail)
         case "copied": return qsTr("Copied %1").arg(backend.statusDetail)
@@ -154,12 +170,14 @@ ApplicationWindow {
             }
             Button {
                 text: qsTr("Convert")
+                flat: true
                 Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
                 onClicked: goTo(win.page === "convert" ? "overview" : "convert")
             }
             Button {
                 text: qsTr("Refresh now")
+                flat: true
                 Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
                 onClicked: backend.refresh()
@@ -419,7 +437,7 @@ ApplicationWindow {
                         font.pixelSize: 11
                     }
                     Label {
-                        text: qsTr("v0.3.0 · Preview")
+                        text: qsTr("v0.4.0 · Preview")
                         color: theme.colors.muted || theme.foreground
                         font.family: win.mono
                         font.pixelSize: 11
@@ -811,6 +829,7 @@ ApplicationWindow {
                     }
                     Button {
                         text: qsTr("Add")
+                        flat: true
                         visible: win.page === "overview"
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
@@ -818,6 +837,7 @@ ApplicationWindow {
                     }
                     Button {
                         text: qsTr("Sources")
+                        flat: true
                         visible: win.page === "overview"
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
@@ -826,6 +846,7 @@ ApplicationWindow {
                     }
                     Button {
                         text: qsTr("Copy rate")
+                        flat: true
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
                         enabled: win.current !== null
@@ -833,6 +854,7 @@ ApplicationWindow {
                     }
                     Button {
                         text: qsTr("Copy CSV")
+                        flat: true
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
                         onClicked: backend.copyCsv()
@@ -923,43 +945,102 @@ ApplicationWindow {
             ListView {
                 objectName: "sourcesList"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(360, Math.max(80, (backend.sources.count || 0) * 34))
+                Layout.preferredWidth: 680
+                Layout.preferredHeight: Math.min(380, Math.max(84, (backend.sources.count || 0) * 42))
                 clip: true
                 model: backend.sources.list !== undefined ? backend.sources.list : []
                 ScrollBar.vertical: ScrollBar {}
 
-                delegate: RowLayout {
+                delegate: Rectangle {
                     required property var modelData
                     width: ListView.view.width
-                    height: 34
-                    spacing: 10
+                    height: 42
+                    radius: Math.min(4, theme.radius)
+                    color: backend.providerFilter === modelData.key
+                        ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14))
+                        : "transparent"
 
-                    Label {
-                        Layout.fillWidth: true
-                        text: modelData.name
-                        elide: Text.ElideRight
-                        font.family: win.mono
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: win.pickProvider(modelData.key)
                     }
-                    Label {
-                        text: modelData.rateText
-                        horizontalAlignment: Text.AlignRight
-                        Layout.preferredWidth: 100
-                        font.family: win.mono
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 10
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 0
+                            Label {
+                                Layout.fillWidth: true
+                                text: modelData.name
+                                elide: Text.ElideRight
+                                font.family: win.mono
+                            }
+                            // What kind of number this bank publishes, in the
+                            // bank's country: "transaction · ID" reads honestly
+                            // next to a reference rate.
+                            Label {
+                                Layout.fillWidth: true
+                                visible: modelData.rateType !== undefined
+                                text: [modelData.rateType, modelData.country].filter(function (x) { return x; }).join(" · ")
+                                color: theme.colors.muted || theme.foreground
+                                font.family: win.mono
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Label {
+                            text: modelData.rateText
+                            horizontalAlignment: Text.AlignRight
+                            Layout.preferredWidth: 100
+                            font.family: win.mono
+                        }
+                        Label {
+                            Layout.preferredWidth: 88
+                            text: modelData.date
+                            color: modelData.stale ? theme.colors.orange : (theme.colors.muted || theme.foreground)
+                            font.family: win.mono
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            Layout.preferredWidth: 44
+                            visible: modelData.stale
+                            text: qsTr("older")
+                            color: theme.colors.orange
+                            font.family: win.mono
+                            font.pixelSize: 11
+                        }
                     }
-                    Label {
-                        Layout.preferredWidth: 88
-                        text: modelData.date
-                        color: modelData.stale ? theme.colors.orange : (theme.colors.muted || theme.foreground)
-                        font.family: win.mono
-                        font.pixelSize: 11
-                    }
-                    Label {
-                        Layout.preferredWidth: 44
-                        visible: modelData.stale
-                        text: qsTr("older")
-                        color: theme.colors.orange
-                        font.family: win.mono
-                        font.pixelSize: 11
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: backend.providerFilter.length
+                        ? qsTr("Showing %1 by %2").arg(backend.sourcesQuote).arg(win.providerName(backend.providerFilter))
+                        : qsTr("Showing the aggregate over every source")
+                    color: theme.colors.muted || theme.foreground
+                    font.family: win.mono
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+                Button {
+                    visible: backend.providerFilter.length > 0
+                    text: qsTr("Use the aggregate")
+                    Material.roundedScale: theme.radius
+                    focusPolicy: Qt.NoFocus
+                    onClicked: {
+                        backend.providerFilter = "";
+                        sourcesDialog.close();
                     }
                 }
             }
