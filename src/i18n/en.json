@@ -13,7 +13,6 @@
   "Amount": "Amount",
   "Base %1 · %2 to %3 · %4": "Base %1 · %2 to %3 · %4",
   "Base %1 · %2-day history · daily reference rates": "Base %1 · %2-day history · daily reference rates",
-  "Base %1 · %2-day history · monthly averages": "Base %1 · %2-day history · monthly averages",
   "Base %1 · %2-day history · weekly averages": "Base %1 · %2-day history · weekly averages",
   "Base %1 · %2-year history · monthly averages": "Base %1 · %2-year history · monthly averages",
   "Base %1 · rates on %2": "Base %1 · rates on %2",
@@ -74,6 +73,8 @@
   "monthly averages": "monthly averages",
   "older": "older",
   "qtfrankfurter": "qtfrankfurter",
-  "v0.4.0 · Preview": "v0.4.0 · Preview",
-  "weekly averages": "weekly averages"
+  "v0.5.0 · Preview": "v0.5.0 · Preview",
+  "weekly averages": "weekly averages",
+  "%1 · from %2": "%1 · from %2",
+  "Open the bank's page": "Open the bank's page"
 }

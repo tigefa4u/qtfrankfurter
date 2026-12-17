@@ -59,23 +59,26 @@ ApplicationWindow {
     // What the range picker is showing, in the unit it was picked in: past 90
     // days the bars are monthly, and past a year the span reads in years.
     readonly property string historyText: {
+        let text;
         if (backend.mode === "snapshot")
-            return qsTr("Base %1 · rates on %2").arg(backend.base).arg(backend.snapshotDate)
-        if (backend.mode === "range")
-            return qsTr("Base %1 · %2 to %3 · %4")
+            text = qsTr("Base %1 · rates on %2").arg(backend.base).arg(backend.snapshotDate);
+        else if (backend.mode === "range")
+            text = qsTr("Base %1 · %2 to %3 · %4")
                 .arg(backend.base).arg(backend.dateFrom).arg(backend.dateTo)
-                .arg(win.spanText(backend.dateFrom, backend.dateTo))
-        if (backend.rangeDays > 365)
-            return qsTr("Base %1 · %2-year history · monthly averages")
+                .arg(win.spanText(backend.dateFrom, backend.dateTo));
+        else if (backend.rangeDays > 365)
+            text = qsTr("Base %1 · %2-year history · monthly averages")
                 .arg(backend.base).arg(Math.round(backend.rangeDays / 365));
-        if (backend.rangeDays > 450)
-            return qsTr("Base %1 · %2-day history · monthly averages")
+        else if (backend.rangeDays > 90)
+            text = qsTr("Base %1 · %2-day history · weekly averages")
                 .arg(backend.base).arg(backend.rangeDays);
-        if (backend.rangeDays > 90)
-            return qsTr("Base %1 · %2-day history · weekly averages")
+        else
+            text = qsTr("Base %1 · %2-day history · daily reference rates")
                 .arg(backend.base).arg(backend.rangeDays);
-        return qsTr("Base %1 · %2-day history · daily reference rates")
-            .arg(backend.base).arg(backend.rangeDays);
+        // When a bank is chosen the bars are that bank's, so the line says so.
+        return backend.providerFilter.length
+            ? qsTr("%1 · from %2").arg(text).arg(win.providerName(backend.providerFilter))
+            : text;
     }
     function spanText(from, to) {
         const days = new Date(to) - new Date(from);
@@ -93,7 +96,9 @@ ApplicationWindow {
         sourcesDialog.close();
     }
     function providerName(key) {
-        return backend.providerName(key);
+        // Reading the revision keeps a line that names a bank current: the
+        // names arrive after the first fetch, which only carries keys.
+        return backend.providerRevision >= 0 ? backend.providerName(key) : key;
     }
     function goTo(page) {
         win.page = page;
@@ -437,7 +442,7 @@ ApplicationWindow {
                         font.pixelSize: 11
                     }
                     Label {
-                        text: qsTr("v0.4.0 · Preview")
+                        text: qsTr("v0.5.0 · Preview")
                         color: theme.colors.muted || theme.foreground
                         font.family: win.mono
                         font.pixelSize: 11
@@ -1014,6 +1019,16 @@ ApplicationWindow {
                             color: theme.colors.orange
                             font.family: win.mono
                             font.pixelSize: 11
+                        }
+                        ToolButton {
+                            objectName: "sourcePage"
+                            Layout.preferredWidth: 28
+                            visible: modelData.url !== undefined && modelData.url.length > 0
+                            text: "\u2197"
+                            focusPolicy: Qt.NoFocus
+                            onClicked: Qt.openUrlExternally(modelData.url)
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Open the bank's page")
                         }
                     }
                 }

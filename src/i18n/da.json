@@ -13,7 +13,6 @@
   "Amount": "Beløb",
   "Base %1 · %2 to %3 · %4": "Base %1 · %2 til %3 · %4",
   "Base %1 · %2-day history · daily reference rates": "Base %1 · %2 dages historik · daglige referencekurser",
-  "Base %1 · %2-day history · monthly averages": "Base %1 · %2 dages historik · månedlige gennemsnit",
   "Base %1 · %2-day history · weekly averages": "Base %1 · %2 dages historik · ugentlige gennemsnit",
   "Base %1 · %2-year history · monthly averages": "Base %1 · %2 års historik · månedlige gennemsnit",
   "Base %1 · rates on %2": "Base %1 · kurser den %2",
@@ -74,6 +73,8 @@
   "monthly averages": "månedlige gennemsnit",
   "older": "ældre",
   "qtfrankfurter": "qtfrankfurter",
-  "v0.4.0 · Preview": "v0.4.0 · Preview",
-  "weekly averages": "ugentlige gennemsnit"
+  "v0.5.0 · Preview": "v0.5.0 · Preview",
+  "weekly averages": "ugentlige gennemsnit",
+  "%1 · from %2": "%1 · fra %2",
+  "Open the bank's page": "Åbn bankens side"
 }

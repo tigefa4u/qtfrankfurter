@@ -13,7 +13,6 @@
   "Amount": "Jumlah",
   "Base %1 · %2 to %3 · %4": "Dasar %1 · %2 sampai %3 · %4",
   "Base %1 · %2-day history · daily reference rates": "Dasar %1 · riwayat %2 hari · kurs referensi harian",
-  "Base %1 · %2-day history · monthly averages": "Dasar %1 · riwayat %2 hari · rata-rata bulanan",
   "Base %1 · %2-day history · weekly averages": "Dasar %1 · riwayat %2 hari · rata-rata mingguan",
   "Base %1 · %2-year history · monthly averages": "Dasar %1 · riwayat %2 tahun · rata-rata bulanan",
   "Base %1 · rates on %2": "Dasar %1 · kurs pada %2",
@@ -74,6 +73,8 @@
   "monthly averages": "rata-rata bulanan",
   "older": "lebih lama",
   "qtfrankfurter": "qtfrankfurter",
-  "v0.4.0 · Preview": "v0.4.0 · Preview",
-  "weekly averages": "rata-rata mingguan"
+  "v0.5.0 · Preview": "v0.5.0 · Preview",
+  "weekly averages": "rata-rata mingguan",
+  "%1 · from %2": "%1 · dari %2",
+  "Open the bank's page": "Buka halaman bank"
 }

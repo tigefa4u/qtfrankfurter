@@ -534,8 +534,10 @@ private slots:
         QTemporaryDir dir;
         RatesServer server;
         server.route("/providers", R"([
-            {"key":"BI","name":"Bank Indonesia","country_code":"ID","rate_type":"transaction"},
-            {"key":"BOC","name":"Bank of China","country_code":"CN","rate_type":"reference"}
+            {"key":"BI","name":"Bank Indonesia","country_code":"ID","rate_type":"transaction",
+             "terms_url":"https:\/\/bi.go.id/terms","data_url":"https:\/\/bi.go.id/data"},
+            {"key":"BOC","name":"Bank of China","country_code":"CN","rate_type":"reference",
+             "terms_url":null,"data_url":"https:\/\/boc.cn/data"}
         ])");
         server.route("/rate/", R"({"date":"2026-12-17","base":"USD","quote":"IDR","rate":18418,
             "providers":[{"key":"BI","date":"2026-12-17","rate":18417},
@@ -556,7 +558,31 @@ private slots:
         QCOMPARE(list.at(1).toMap().value("name").toString(), QString("Bank of China"));
         QCOMPARE(list.at(1).toMap().value("rateType").toString(), QString("reference"));
         QCOMPARE(list.at(1).toMap().value("country").toString(), QString("CN"));
+        // The page is the bank's terms when it has them, its data page otherwise.
+        QCOMPARE(list.at(0).toMap().value("url").toString(), QString("https://bi.go.id/terms"));
+        QCOMPARE(list.at(1).toMap().value("url").toString(), QString("https://boc.cn/data"));
         QCOMPARE(backend.providerName("BI"), QString("Bank Indonesia"));
+    }
+
+    void backendRestoresTheBankIntoTheTrend() {
+        // The pick survives a restart, and the first request already asks for
+        // that bank's weekly bars rather than the aggregate's.
+        QTemporaryDir dir;
+        const QString settings = dir.path() + "/settings.ini";
+        {
+            QSettings store(settings, QSettings::IniFormat);
+            store.setValue("provider", "BI");
+            store.setValue("rangeDays", 365);
+        }
+        RatesServer server;
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/missing.json", settings);
+        QCOMPARE(backend.providerFilter(), QString("BI"));
+
+        backend.refresh();
+        QTRY_VERIFY(server.lastPathFor("/rates?").contains("providers=BI"));
+        QVERIFY(server.lastPathFor("/rates?").contains("group=week"));
+        QTRY_COMPARE(backend.statusCode(), QString("live-provider"));
     }
 
     void themeFallsBack() {

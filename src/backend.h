@@ -44,6 +44,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool sourcesBusy READ sourcesBusy NOTIFY sourcesChanged)
     // The bank whose rates the table shows, or empty for the aggregate.
     Q_PROPERTY(QString providerFilter READ providerFilter WRITE setProviderFilter NOTIFY providerFilterChanged)
+    // Ticks when the bank names land, so a line that names one re-reads it
+    // instead of showing the bare key until something else changes.
+    Q_PROPERTY(int providerRevision READ providerRevision NOTIFY providerRevisionChanged)
 
 public:
     // Tests pass a server and a catalog of their own; the app uses Frankfurter
@@ -78,6 +81,7 @@ public:
     QString sourcesQuote() const { return m_sourcesQuote; }
     bool sourcesBusy() const { return m_sourcesReply != nullptr; }
     QString providerFilter() const { return m_providerFilter; }
+    int providerRevision() const { return m_providerRevision; }
     void setProviderFilter(const QString &key);
 
     Q_INVOKABLE void refresh();
@@ -107,6 +111,7 @@ signals:
     void datesChanged();
     void sourcesChanged();
     void providerFilterChanged();
+    void providerRevisionChanged();
 
 private:
     void setStatus(const QString &code, const QString &detail = {});
@@ -160,6 +165,7 @@ private:
     QHash<QString, QString> m_providerNames;
     // Name, rate type, and country per provider key, from /providers.
     QHash<QString, QVariantMap> m_providerDetails;
+    int m_providerRevision = 0;
     QString m_providerFilter;
     QVariantMap m_sources;
     QString m_sourcesQuote;

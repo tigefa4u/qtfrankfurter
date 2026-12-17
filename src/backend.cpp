@@ -90,6 +90,9 @@ Backend::Backend(const QUrl &apiBase, const QString &catalog, const QString &set
         const QStringList saved = settings.value("targets").toStringList();
         if (!saved.isEmpty())
             m_targets = saved;
+        // A bank picked last time stays in force, so the trend keeps its source
+        // and the status line doesn't claim the aggregate after a restart.
+        m_providerFilter = settings.value("provider").toString();
         for (const QString &key : settings.childKeys())
             m_preferences.insert(key, settings.value(key).toString());
     }
@@ -408,12 +411,16 @@ void Backend::readProviders(const QByteArray &body) {
         m_providerNames.insert(key, name);
         // The list carries what the detail endpoint would say, so the sources
         // pane can name a bank's rate type and country without a request each.
+        const QString terms = object.value("terms_url").toString();
         m_providerDetails.insert(key, QVariantMap{
             {"name", name},
             {"rateType", object.value("rate_type").toString()},
             {"country", object.value("country_code").toString()},
+            {"url", terms.isEmpty() ? object.value("data_url").toString() : terms},
         });
     }
+    ++m_providerRevision;
+    emit providerRevisionChanged();
     // A sources pane opened before the names arrived learns them now.
     if (!m_sources.isEmpty()) {
         QVariantList sources = m_sources.value("list").toList();
@@ -424,6 +431,7 @@ void Backend::readProviders(const QByteArray &body) {
                                                    source.value("key").toString());
             source["rateType"] = detail.value("rateType").toString();
             source["country"] = detail.value("country").toString();
+            source["url"] = detail.value("url").toString();
             entry = source;
         }
         // Names only arrive now, so the list is ordered by them now rather
@@ -645,6 +653,7 @@ void Backend::readSources(const QByteArray &body) {
                          : detail.value("name").toString()},
             {"rateType", detail.value("rateType").toString()},
             {"country", detail.value("country").toString()},
+            {"url", detail.value("url").toString()},
             {"date", published},
             {"rate", provider.value("rate").toDouble()},
             {"rateText", formatRate(provider.value("rate").toDouble())},
