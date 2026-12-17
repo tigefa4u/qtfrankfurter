@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=qtfrankfurter
+Name[da]=qtfrankfurter
+Comment=Daily exchange rates from Frankfurter
+Comment[da]=Daglige valutakurser fra Frankfurter
+Exec=qtfrankfurter %f
+Icon=qtfrankfurter
+Terminal=false
+Categories=Utility;Office;
+StartupWMClass=qtfrankfurter

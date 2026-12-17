@@ -1,53 +1,66 @@
 # qtfrankfurter
 
-A Task-Manager-style desktop window for daily exchange rates, written in **Qt Quick + QML only** — no Rust, no C++, no CMake, no build step.
+Daily exchange rates for the pairs you watch, in one small keyboard-driven window.
 
-![qtfrankfurter overview](screens/overview.png)
+![qtfrankfurter showing rates](screens/rates.png)
 
-## Run
+Rates come from [Frankfurter](https://frankfurter.dev) v2, the open currency API built on ECB and 132 central-bank reference rates: no key, no quota, daily data.
+
+## Install
 
 ```sh
-./run.sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --install build --prefix ~/.local
 ```
 
-Requires Qt 6 (`qml6` from `qt6-declarative`). Tested on Qt 6.12 / Hyprland / Omarchy.
+Then open **qtfrankfurter** from the app launcher, or run `qtfrankfurter`.
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space | Fetch the latest rates |
+| Up / Down | Move between pairs |
+| A | Add a pair (ISO code, for example `CHF`) |
+| C | Copy the selected rate |
+| E | Copy every rate as CSV |
+| ? | Show or hide the shortcuts |
+| Q | Quit |
+
+Double-clicking a row copies its rate. The window follows the Omarchy theme's colours, light or dark, and the Omarchy language live.
 
 ## What it does
 
-- **Overview / Rates** — table of `BASE / QUOTE` pairs with latest rate, day change, 7/30/90-day sparkline, pair search, sortable columns, resizable window.
-- **Conversion** — enter an amount, see every target currency converted, add or remove targets from the full 161-currency catalogue.
-- **Live theme** — colours are read straight from `~/.local/state/omarchy/current/theme/colors.toml` (`background`, `foreground`, `accent`, `green`, `red`), so the window follows the current Omarchy theme.
-- **Settings persist** across restarts (base currency, range, interval, targets, window geometry, page).
-- **Keyboard**: `Ctrl+1/2/3` pages · `F5` refresh · `Ctrl+F` amount · `Ctrl+N` add currency · `Ctrl+C` copy rate · `Ctrl+E` copy CSV · `Esc` close.
-- Double-click a row copies its rate.
+- Shows the base currency's rate against each watched pair, the day's change, and a 30-day trend line.
+- Says what went wrong in the window when the network or the response fails, instead of showing stale numbers as if they were new.
+- Adds and removes pairs from the full 161-currency catalogue Frankfurter serves, and holds USD/EUR/GBP/JPY/CNY/SGD/MYR/AUD by default.
+- Copies a rate as `1 USD = 18412 IDR (2026-12-17)`, or the whole set as CSV, to the clipboard.
+- Reads rates over the network in the background, never on the GUI thread, so the window stays responsive while it fetches.
 
-## Data
+Frankfurter publishes central-bank reference rates once a day, so there is no intraday tick and no weekend row; the app says so rather than pretending otherwise.
 
-Rates come from [Frankfurter](https://frankfurter.dev) v2 (`https://api.frankfurter.dev/v2`), the open currency API built on ECB and 132 central-bank reference rates. No API key, no quota. One request per refresh:
+## Build and test
 
+```sh
+bin/build   # CMake into build/
+bin/test    # builds, then runs ctest offscreen
 ```
-GET /v2/rates?base=USD&from=2026-11-17&quotes=IDR,EUR,GBP,...
-```
 
-That returns `[{date, base, quote, rate}, ...]`. Daily reference data only — not intraday quotes. A live fetch is also what `curl` shows; if the network is offline the app keeps the last data and says so in the footer.
+Requires Qt 6 (Core, Network, Qml, Quick, QuickControls2) and CMake. The tests use a local HTTP server, a temporary theme and language, and no network.
 
 ## Layout
 
 ```
-qml/Main.qml          window, pages, table, conversion
-qml/Sparkline.qml     Canvas trend line
-qml/Stat.qml          header stat block
-qml/Theme.js          colors.toml parser
-qml/currencies.json   bundled currency names (ISO code -> name)
-run.sh                launcher (sets QML_XHR_ALLOW_FILE_READ=1)
+src/main.cpp        app setup, theme, language, the offscreen screenshot hook
+src/backend.*       fetching, the rows, and what the window says
+src/theme.*         the Omarchy palette and Hyprland's rounding, live
+src/translator.*    the Omarchy language, live
+src/Main.qml        the window, the table, the dialogs, every key
+src/Sparkline.qml   the trend line
+src/i18n/*.json     English and Danish catalogs
+share/              .desktop entry and icon
 ```
-
-## Known limits
-
-- Pure QML has no file-write API: the QtCore `File` type is not exported by the `qml6` runtime and `XMLHttpRequest` `PUT` truncates to zero bytes. **CSV goes to the clipboard**, not to disk.
-- The window is frameless; under tiled Hyprland it fills the tile until you float it.
-- Frankfurter is a daily reference feed: no bid/ask, no intraday ticks, no weekend rows.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. The starter files come from the Omarchy app templates (Omacut, Monologue and the other Omarchy apps), Copyright (c) David Heinemeier Hansson, under the same license.
