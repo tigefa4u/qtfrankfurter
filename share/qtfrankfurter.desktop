@@ -7,5 +7,5 @@ Comment[da]=Daglige valutakurser fra Frankfurter
 Exec=qtfrankfurter %f
 Icon=qtfrankfurter
 Terminal=false
-Categories=Utility;Office;
+Categories=Utility;
 StartupWMClass=qtfrankfurter
