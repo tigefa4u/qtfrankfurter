@@ -2,7 +2,7 @@
 
 Daily exchange rates for the pairs you watch, in one small keyboard-driven window.
 
-![qtfrankfurter showing rates](screens/rates.png)
+![qtfrankfurter showing rates](screens/overview.png)
 
 Rates come from [Frankfurter](https://frankfurter.dev) v2, the open currency API built on ECB and 132 central-bank reference rates: no key, no quota, daily data.
 
@@ -24,14 +24,17 @@ Then open **qtfrankfurter** from the app launcher, or run `qtfrankfurter`.
 | A | Add a pair (ISO code, for example `CHF`) |
 | C | Copy the selected rate |
 | E | Copy every rate as CSV |
-| ? | Show or hide the shortcuts |
+| Ctrl+1 / Ctrl+2 | Overview / Conversion |
+| ? or F1 | Show or hide the shortcuts |
 | Q | Quit |
 
 Double-clicking a row copies its rate. The window follows the Omarchy theme's colours, light or dark, and the Omarchy language live.
 
 ## What it does
 
-- Shows the base currency's rate against each watched pair, the day's change, and a 30-day trend line.
+- A frameless window with the accent frame, a workspace sidebar, and a monospace title, following the Omarchy theme's colours, light or dark.
+- **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day trend line; **Conversion** turns one amount into every pair.
+- The base currency, the range, the watched pairs, and the page persist between runs (`~/.config/qtfrankfurter/settings.ini`).
 - Says what went wrong in the window when the network or the response fails, instead of showing stale numbers as if they were new.
 - Adds and removes pairs from the full 161-currency catalogue Frankfurter serves, and holds USD/EUR/GBP/JPY/CNY/SGD/MYR/AUD by default.
 - Copies a rate as `1 USD = 18412 IDR (2026-12-17)`, or the whole set as CSV, to the clipboard.

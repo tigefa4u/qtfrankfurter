@@ -25,8 +25,11 @@ class Backend : public QObject {
 
 public:
     // Tests pass a server and a catalog of their own; the app uses Frankfurter
-    // and the catalog compiled in beside it.
-    explicit Backend(const QUrl &apiBase = {}, const QString &catalog = {}, QObject *parent = nullptr);
+    // and the catalog compiled in beside it. A settings file persists the base,
+    // the range, the watched pairs, and whatever the window keeps there; tests
+    // pass none, so they never read or write the user's own.
+    explicit Backend(const QUrl &apiBase = {}, const QString &catalog = {}, const QString &settingsFile = {},
+                     QObject *parent = nullptr);
 
     QVariantList rows() const { return m_rows; }
     QStringList targets() const { return m_targets; }
@@ -44,9 +47,12 @@ public:
     Q_INVOKABLE void addTarget(const QString &code);
     Q_INVOKABLE void removeTarget(const QString &code);
     Q_INVOKABLE void copyRate(int index);
+    Q_INVOKABLE void copyQuote(const QString &quote);
     Q_INVOKABLE void copyCsv();
     Q_INVOKABLE QString nameOf(const QString &code) const;
     Q_INVOKABLE QString csv() const;
+    Q_INVOKABLE QString preference(const QString &key, const QString &fallback = {}) const;
+    Q_INVOKABLE void savePreference(const QString &key, const QString &value);
 
 signals:
     void rowsChanged();
@@ -59,6 +65,7 @@ signals:
 
 private:
     void setStatus(const QString &code, const QString &detail = {});
+    void saveTargets();
     void loadCatalog(const QString &path);
     void fetch();
     void read(const QByteArray &body);
@@ -66,6 +73,8 @@ private:
 
     QUrl m_apiBase;
     QNetworkAccessManager m_network;
+    QString m_settingsFile;
+    QHash<QString, QString> m_preferences;
     QVariantList m_rows;
     QStringList m_targets;
     QVariantList m_currencies;

@@ -1,12 +1,14 @@
 // qtfrankfurter — one line on what it does.
 
 #include <QGuiApplication>
+#include <QDir>
 #include <QIcon>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
@@ -33,7 +35,12 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    Backend backend;
+    // The base, the range, the watched pairs, and the window's own placement
+    // (the page, the sidebar, the width) live in one settings file the window
+    // writes as it goes.
+    const QString settingsDirectory = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    QDir().mkpath(settingsDirectory);
+    Backend backend({}, {}, settingsDirectory + "/settings.ini");
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

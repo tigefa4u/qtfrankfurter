@@ -3,15 +3,19 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
+// A task-manager-shaped window: frameless with an accent border, a workspace
+// sidebar, and the rates table as the main pane, all following the Omarchy
+// theme and language live.
 ApplicationWindow {
     id: win
-    width: 960
-    height: 680
+    width: 1120
+    height: 760
     minimumWidth: 640
     minimumHeight: 460
     visible: true
     title: qsTr("qtfrankfurter")
     color: theme.background
+    flags: Qt.Window | Qt.FramelessWindowHint
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -21,16 +25,34 @@ ApplicationWindow {
     Component.onCompleted: backend.refresh()
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property string mono: "monospace"
+    // The page shows one pane at a time.
+    property string page: backend.preference("page", "overview")
+    property bool sidebarOpen: backend.preference("sidebar", "true") === "true"
     // The selected row, kept while the data refreshes underneath it.
     property int selected: 0
     readonly property var current: backend.rows.length ? backend.rows[Math.min(selected, backend.rows.length - 1)] : null
+    property real amount: Number(backend.preference("amount", "1"))
     // Single-key shortcuts are off while a field has the keyboard, or typing an
-    // A in the dialog would open another one.
+    // A in a field would add a pair.
     readonly property bool typing: addDialog.opened || help.opened
+                                   || amountField.activeFocus || addField.activeFocus
+                                   || codeField.activeFocus
+
     function changeText(pct) {
         if (pct === undefined)
             return "—";
-        return (pct > 0 ? "+" : "") + pct.toLocaleString(Qt.locale(), "f", 1 + 1) + "%";
+        return (pct > 0 ? "+" : "") + pct.toLocaleString(Qt.locale(), "f", 2) + "%";
+    }
+    function amountText(value) {
+        if (!isFinite(value))
+            return "—";
+        const decimals = value >= 1000 ? 0 : value >= 10 ? 2 : value >= 1 ? 3 : 5;
+        return value.toLocaleString(Qt.locale(), "f", decimals);
+    }
+    function goTo(page) {
+        win.page = page;
+        backend.savePreference("page", page);
     }
 
     // The backend reports a code and its argument; the sentence is written
@@ -50,255 +72,637 @@ ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: "?"; enabled: !addDialog.opened; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; enabled: !win.typing; onActivated: backend.refresh() }
-    Shortcut { sequence: "A"; enabled: !win.typing; onActivated: addDialog.open() }
-    Shortcut { sequence: "C"; enabled: !win.typing && win.current; onActivated: backend.copyRate(win.selected) }
-    Shortcut { sequence: "E"; enabled: !win.typing; onActivated: backend.copyCsv() }
-    Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.selected = Math.max(0, win.selected - 1) }
-    Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.selected = Math.min(backend.rows.length - 1, win.selected + 1) }
-    Shortcut { sequence: "Escape"; enabled: !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "?"; enabled: !typing; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "F1"; enabled: !typing; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "Q"; enabled: !typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
+    Shortcut { sequence: "Space"; enabled: !typing; onActivated: backend.refresh() }
+    Shortcut { sequence: "A"; enabled: !typing; onActivated: addDialog.open() }
+    Shortcut { sequence: "C"; enabled: !typing && current; onActivated: backend.copyRate(selected) }
+    Shortcut { sequence: "E"; enabled: !typing; onActivated: backend.copyCsv() }
+    Shortcut { sequence: "Up"; enabled: !typing; onActivated: win.selected = Math.max(0, win.selected - 1) }
+    Shortcut { sequence: "Down"; enabled: !typing; onActivated: win.selected = Math.min(backend.rows.length - 1, win.selected + 1) }
+    Shortcut { sequence: "Ctrl+1"; onActivated: goTo("overview") }
+    Shortcut { sequence: "Ctrl+2"; onActivated: goTo("convert") }
+    Shortcut { sequence: "Escape"; enabled: !typing; onActivated: Qt.quit() }
+
+    // Frameless window chrome: a title bar to drag by, and a grip to resize by.
+    header: Rectangle {
+        height: 52
+        color: win.color
+        MouseArea {
+            anchors.fill: parent
+            onPressed: win.startSystemMove()
+        }
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 48
+            spacing: 8
+
+            ToolButton {
+                objectName: "sidebarToggle"
+                text: "☰"
+                onClicked: {
+                    win.sidebarOpen = !win.sidebarOpen;
+                    backend.savePreference("sidebar", win.sidebarOpen ? "true" : "false");
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: qsTr("QTFRANKFURTER")
+                elide: Text.ElideRight
+                color: theme.accent
+                font.family: win.mono
+                font.bold: true
+                font.letterSpacing: 1
+            }
+            Button {
+                text: qsTr("Convert")
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.NoFocus
+                onClicked: goTo(win.page === "convert" ? "overview" : "convert")
+            }
+            Button {
+                text: qsTr("Refresh now")
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.NoFocus
+                onClicked: backend.refresh()
+            }
+        }
+        ToolButton {
+            objectName: "closeButton"
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: 40
+            text: "×"
+            font.pixelSize: 22
+            onClicked: win.close()
+        }
+        Rectangle {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 1
+            color: theme.colors.selection
+        }
+    }
+
+    // The accent frame, above everything, as the task manager reference has it.
+    Rectangle {
+        z: 100
+        anchors.fill: parent
+        color: "transparent"
+        border.width: 2
+        border.color: theme.accent
+        MouseArea {
+            // The frame must not swallow clicks meant for what is under it.
+            anchors.fill: parent
+            enabled: false
+        }
+    }
+    MouseArea {
+        objectName: "resizeGrip"
+        z: 110
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: 18
+        height: 18
+        cursorShape: Qt.SizeFDiagCursor
+        onPressed: win.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
+        Label {
+            anchors.centerIn: parent
+            text: "◢"
+            color: theme.colors.muted || theme.foreground
+            font.pixelSize: 12
+        }
+    }
 
     Item {
         anchors.fill: parent
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        ColumnLayout {
+        RowLayout {
             anchors.fill: parent
-            anchors.margins: 24
-            spacing: 12
+            spacing: 0
 
-            // Heading and the two numbers worth seeing from across the room.
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 24
+            // Workspace sidebar: the pages, what the rates are quoted against,
+            // and how far back the trend lines look.
+            Rectangle {
+                id: sidebar
+                visible: win.sidebarOpen
+                Layout.preferredWidth: 216
+                Layout.fillHeight: true
+                color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g,
+                                                        theme.foreground.b, 0.04))
 
                 ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 6
+
                     Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Rates")
-                        font.pixelSize: 26
-                        font.bold: true
-                        elide: Text.ElideRight
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Daily reference rates for %1, from Frankfurter").arg(backend.base)
+                        text: qsTr("WORKSPACE")
                         color: theme.colors.muted || theme.foreground
-                        elide: Text.ElideRight
-                    }
-                }
-
-                ColumnLayout {
-                    spacing: 0
-                    Label {
-                        text: qsTr("PAIRS")
+                        font.family: win.mono
                         font.pixelSize: 11
                         font.letterSpacing: 1
-                        color: theme.colors.muted || theme.foreground
                     }
-                    Label {
-                        objectName: "pairCount"
-                        text: String(backend.rows.length)
-                        font.pixelSize: 24
-                    }
-                }
 
-                ColumnLayout {
-                    spacing: 0
+                    Repeater {
+                        model: [
+                            { page: "overview", name: qsTr("Overview"), mark: "◷" },
+                            { page: "convert", name: qsTr("Conversion"), mark: "⇄" }
+                        ]
+                        delegate: Button {
+                            id: pageButton
+                            required property var modelData
+                            objectName: "sidebar-" + modelData.page
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            text: modelData.mark + "   " + modelData.name
+                            checkable: true
+                            checked: win.page === modelData.page
+                            flat: true
+                            Material.roundedScale: theme.radius
+                            onClicked: goTo(modelData.page)
+                            contentItem: Label {
+                                leftPadding: 10
+                                text: pageButton.text
+                                font.family: win.mono
+                                font.bold: pageButton.checked
+                                color: pageButton.checked ? theme.accent : theme.foreground
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                            background: Rectangle {
+                                radius: Math.min(4, theme.radius)
+                                color: pageButton.checked
+                                    ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g,
+                                                                        theme.accent.b, 0.12))
+                                    : "transparent"
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+
                     Label {
-                        text: qsTr("RANGE %1").arg(win.current ? win.current.quote : "—")
+                        text: qsTr("Base currency")
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
+                        font.pixelSize: 12
+                    }
+                    ComboBox {
+                        id: baseBox
+                        Layout.fillWidth: true
+                        Material.roundedScale: theme.radius
+                        model: {
+                            const list = ["USD", "EUR", "GBP", "JPY", "CNY", "SGD", "AUD", "CHF"];
+                            if (list.indexOf(backend.base) < 0)
+                                list.unshift(backend.base);
+                            return list;
+                        }
+                        Component.onCompleted: currentIndex = Math.max(0, model.indexOf(backend.base))
+                        onActivated: backend.base = currentText
+                    }
+
+                    Label {
+                        text: qsTr("Range")
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
+                        font.pixelSize: 12
+                    }
+                    ComboBox {
+                        id: rangeBox
+                        Layout.fillWidth: true
+                        Material.roundedScale: theme.radius
+                        readonly property var days: [7, 30, 90]
+                        model: [qsTr("7 days"), qsTr("30 days"), qsTr("90 days")]
+                        Component.onCompleted: currentIndex = Math.max(0, days.indexOf(backend.rangeDays))
+                        onActivated: backend.rangeDays = days[currentIndex]
+                    }
+
+                    Label {
+                        text: qsTr("v0.1.0 · Preview")
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
                         font.pixelSize: 11
-                        font.letterSpacing: 1
-                        color: theme.colors.muted || theme.foreground
-                    }
-                    Label {
-                        text: win.current ? win.current.range : "—"
-                        font.pixelSize: 18
+                        Layout.topMargin: 10
                     }
                 }
-            }
-
-            // The table's column captions, aligned with the rows below.
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 12
-                Layout.rightMargin: 12
-                spacing: 12
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("PAIR")
-                    font.pixelSize: 11
-                    font.letterSpacing: 1
-                    color: theme.colors.muted || theme.foreground
-                }
-                Label {
-                    Layout.preferredWidth: 110
-                    text: qsTr("RATE")
-                    horizontalAlignment: Text.AlignRight
-                    font.pixelSize: 11
-                    font.letterSpacing: 1
-                    color: theme.colors.muted || theme.foreground
-                }
-                Label {
-                    Layout.preferredWidth: 90
-                    text: qsTr("DAY")
-                    horizontalAlignment: Text.AlignRight
-                    font.pixelSize: 11
-                    font.letterSpacing: 1
-                    color: theme.colors.muted || theme.foreground
-                }
-                Item { Layout.preferredWidth: 130 }
             }
 
             Rectangle {
+                visible: win.sidebarOpen
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
+                color: theme.colors.selection
+            }
+
+            ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: "transparent"
-                border.color: theme.colors.selection || theme.foreground
-                radius: theme.radius
-                clip: true
+                Layout.minimumWidth: 0
+                Layout.margins: 20
+                spacing: 14
 
-                ListView {
-                    id: table
-                    objectName: "table"
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    clip: true
-                    model: backend.rows
-                    currentIndex: win.selected
-                    onCurrentIndexChanged: win.selected = currentIndex
-                    ScrollBar.vertical: ScrollBar {}
+                // Heading, and the numbers worth reading from across the room.
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 24
 
-                    delegate: Rectangle {
-                        required property var modelData
-                        required property int index
-                        width: ListView.view.width
-                        height: 52
-                        // A tint of the accent reads in both light and dark themes,
-                        // where the theme's selection colour can leave the
-                        // muted second line unreadable.
-                        color: index === win.selected
-                               ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b,
-                                                                   theme.light ? 0.16 : 0.14))
-                               : "transparent"
-                        radius: Math.min(4, theme.radius)
-
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: win.selected = index
-                            onDoubleClicked: backend.copyRate(index)
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 2
+                        Label {
+                            Layout.fillWidth: true
+                            text: win.page === "convert" ? qsTr("Conversion") : qsTr("Overview")
+                            font.family: win.mono
+                            font.pixelSize: 20
+                            font.bold: true
+                            elide: Text.ElideRight
                         }
+                        Label {
+                            Layout.fillWidth: true
+                            text: win.page === "convert"
+                                ? qsTr("Convert from %1 · daily reference rates").arg(backend.base)
+                                : qsTr("Base %1 · %2-day history · daily reference rates").arg(backend.base).arg(backend.rangeDays)
+                            color: theme.colors.muted || theme.foreground
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    ColumnLayout {
+                        spacing: 0
+                        Label {
+                            text: qsTr("PAIRS")
+                            font.family: win.mono
+                            font.pixelSize: 11
+                            font.letterSpacing: 1
+                            color: theme.colors.muted || theme.foreground
+                        }
+                        Label {
+                            objectName: "pairCount"
+                            text: String(backend.rows.length)
+                            font.family: win.mono
+                            font.pixelSize: 24
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredHeight: 36
+                        Layout.preferredWidth: 1
+                        color: theme.colors.selection
+                    }
+
+                    ColumnLayout {
+                        spacing: 0
+                        Label {
+                            text: qsTr("RANGE %1").arg(win.current ? win.current.quote : "—")
+                            font.family: win.mono
+                            font.pixelSize: 11
+                            font.letterSpacing: 1
+                            color: theme.colors.muted || theme.foreground
+                        }
+                        Label {
+                            text: win.current ? win.current.range : "—"
+                            font.family: win.mono
+                            font.pixelSize: 18
+                        }
+                    }
+                }
+
+                // The rates table.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: win.page === "overview"
+                    visible: win.page === "overview"
+                    color: "transparent"
+                    border.color: theme.colors.selection
+                    radius: theme.radius
+                    clip: true
+
+                    ColumnLayout {
+                        id: tableColumn
+                        anchors.fill: parent
+                        spacing: 0
 
                         RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 12
+                            Layout.topMargin: 8
+                            Layout.bottomMargin: 8
                             spacing: 12
-
-                            ColumnLayout {
+                            Label {
                                 Layout.fillWidth: true
-                                spacing: 0
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: backend.base + " / " + modelData.quote
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: modelData.name
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
-                                    color: theme.colors.muted || theme.foreground
-                                    opacity: index === win.selected ? 1 : 0.85
-                                }
+                                text: qsTr("PAIR")
+                                font.family: win.mono
+                                font.pixelSize: 11
+                                font.letterSpacing: 1
+                                color: theme.colors.muted || theme.foreground
                             }
                             Label {
                                 Layout.preferredWidth: 110
-                                text: modelData.rateText
+                                text: qsTr("RATE")
                                 horizontalAlignment: Text.AlignRight
-                                font.features: { "tnum": 1 }
+                                font.family: win.mono
+                                font.pixelSize: 11
+                                font.letterSpacing: 1
+                                color: theme.colors.muted || theme.foreground
                             }
                             Label {
                                 Layout.preferredWidth: 90
+                                text: qsTr("DAY")
                                 horizontalAlignment: Text.AlignRight
-                                text: win.changeText(modelData.pct)
-                                color: modelData.pct === undefined ? (theme.colors.muted || theme.foreground)
-                                     : modelData.pct > 0 ? theme.colors.green
-                                     : modelData.pct < 0 ? theme.colors.red
-                                     : (theme.colors.muted || theme.foreground)
+                                font.family: win.mono
+                                font.pixelSize: 11
+                                font.letterSpacing: 1
+                                color: theme.colors.muted || theme.foreground
                             }
-                            Sparkline {
-                                Layout.preferredWidth: 130
-                                Layout.preferredHeight: 34
-                                points: modelData.points
-                                ink: modelData.pct < 0 ? theme.colors.red : theme.colors.green
+                            Item { Layout.preferredWidth: 130 }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: theme.colors.selection
+                        }
+
+                        ListView {
+                            id: table
+                            objectName: "table"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: backend.rows
+                            currentIndex: win.selected
+                            onCurrentIndexChanged: win.selected = currentIndex
+                            ScrollBar.vertical: ScrollBar {}
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+                                width: ListView.view.width
+                                height: 52
+                                // A tint of the accent reads in both light and dark
+                                // themes; the theme's selection colour can leave the
+                                // muted second line unreadable.
+                                color: index === win.selected
+                                    ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g,
+                                                                        theme.accent.b,
+                                                                        theme.light ? 0.16 : 0.14))
+                                    : "transparent"
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: win.selected = index
+                                    onDoubleClicked: backend.copyRate(index)
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 12
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 0
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: backend.base + " / " + modelData.quote
+                                            font.family: win.mono
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.name
+                                            font.family: win.mono
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                            color: theme.colors.muted || theme.foreground
+                                        }
+                                    }
+                                    Label {
+                                        Layout.preferredWidth: 110
+                                        text: modelData.rateText
+                                        horizontalAlignment: Text.AlignRight
+                                        font.family: win.mono
+                                    }
+                                    Label {
+                                        Layout.preferredWidth: 90
+                                        horizontalAlignment: Text.AlignRight
+                                        text: win.changeText(modelData.pct)
+                                        font.family: win.mono
+                                        color: modelData.pct === undefined ? (theme.colors.muted || theme.foreground)
+                                             : modelData.pct > 0 ? theme.colors.green
+                                             : modelData.pct < 0 ? theme.colors.red
+                                             : (theme.colors.muted || theme.foreground)
+                                    }
+                                    Sparkline {
+                                        Layout.preferredWidth: 130
+                                        Layout.preferredHeight: 34
+                                        points: modelData.points
+                                        ink: modelData.pct < 0 ? theme.colors.red : theme.colors.green
+                                    }
+                                }
+                            }
+                        }
+
+                    }
+
+                    // An empty table says why, never blank. It sits over the
+                    // rows as a sibling of the layout, so it isn't a layout child.
+                    Label {
+                        objectName: "emptyMessage"
+                        anchors.centerIn: parent
+                        width: parent.width - 48
+                        visible: backend.rows.length === 0
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        text: backend.busy ? qsTr("Fetching rates…") : win.status
+                        color: theme.colors.muted || theme.foreground
+                    }
+                }
+
+                // Conversion: one amount into every watched pair.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: win.page === "convert"
+                    visible: win.page === "convert"
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Label {
+                            text: qsTr("Amount")
+                            color: theme.colors.muted || theme.foreground
+                            font.family: win.mono
+                        }
+                        TextField {
+                            id: amountField
+                            objectName: "amountField"
+                            Layout.preferredWidth: 160
+                            text: String(win.amount)
+                            font.family: win.mono
+                            validator: DoubleValidator { bottom: 0; decimals: 4 }
+                            onTextEdited: {
+                                const value = parseFloat(text);
+                                if (isFinite(value)) {
+                                    win.amount = value;
+                                    backend.savePreference("amount", text);
+                                }
+                            }
+                        }
+                        Label {
+                            text: backend.base
+                            color: theme.accent
+                            font.family: win.mono
+                            font.bold: true
+                        }
+                        Item { Layout.fillWidth: true }
+
+                        TextField {
+                            id: addField
+                            objectName: "addField"
+                            Layout.preferredWidth: 140
+                            placeholderText: qsTr("e.g. CHF")
+                            font.family: win.mono
+                            maximumLength: 3
+                            onTextEdited: text = text.toUpperCase()
+                            onAccepted: win.commitAdd()
+                        }
+                        Button {
+                            text: qsTr("Add")
+                            highlighted: true
+                            Material.roundedScale: theme.radius
+                            focusPolicy: Qt.NoFocus
+                            onClicked: win.commitAdd()
+                            contentItem: Label {
+                                text: qsTr("Add")
+                                font.family: win.mono
+                                color: theme.accentForeground
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
                             }
                         }
                     }
-                }
 
-                // An empty table says why, never blank.
-                Label {
-                    anchors.centerIn: parent
-                    width: parent.width - 48
-                    visible: backend.rows.length === 0
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    text: backend.busy ? qsTr("Fetching rates…") : win.status
-                    color: theme.colors.muted || theme.foreground
-                }
-            }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 12
+                        Layout.preferredHeight: 1
+                        color: theme.colors.selection
+                    }
 
-            // Footer: what the app is doing, and what it can put on the clipboard.
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
+                    ListView {
+                        id: conversionList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: backend.rows
+                        ScrollBar.vertical: ScrollBar {}
 
-                Label {
-                    objectName: "status"
-                    Layout.fillWidth: true
-                    text: win.status + (backend.updated.length ? " · " + backend.updated : "")
-                    elide: Text.ElideRight
-                    color: theme.colors.muted || theme.foreground
-                }
-                Button {
-                    id: addButton
-                    text: qsTr("Add")
-                    highlighted: true
-                    Material.roundedScale: theme.radius
-                    focusPolicy: Qt.NoFocus
-                    onClicked: addDialog.open()
-                    contentItem: Label {
-                        text: addButton.text
-                        font: addButton.font
-                        color: theme.accentForeground
+                        delegate: RowLayout {
+                            required property var modelData
+                            width: ListView.view.width
+                            height: 44
+                            spacing: 10
+
+                            Label {
+                                Layout.preferredWidth: 56
+                                text: modelData.quote
+                                color: theme.accent
+                                font.family: win.mono
+                                font.bold: true
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: win.amountText(win.amount * modelData.rate)
+                                font.family: win.mono
+                                font.pixelSize: 17
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                text: "1 " + backend.base + " = " + modelData.rateText
+                                color: theme.colors.muted || theme.foreground
+                                font.family: win.mono
+                                font.pixelSize: 11
+                            }
+                            ToolButton {
+                                text: "✕"
+                                focusPolicy: Qt.NoFocus
+                                onClicked: backend.removeTarget(modelData.quote)
+                            }
+                        }
+                    }
+
+                    // Nothing to convert says how to add a pair, never blank.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: backend.rows.length === 0
                         horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                        wrapMode: Text.Wrap
+                        text: qsTr("Add a pair to convert into")
+                        color: theme.colors.muted || theme.foreground
                     }
                 }
-                Button {
-                    text: qsTr("Copy rate")
-                    Material.roundedScale: theme.radius
-                    focusPolicy: Qt.NoFocus
-                    enabled: win.current !== null
-                    onClicked: backend.copyRate(win.selected)
+
+                // Footer: what the app is doing, and what it puts on the clipboard.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: theme.colors.selection
                 }
-                Button {
-                    text: qsTr("Copy CSV")
-                    Material.roundedScale: theme.radius
-                    focusPolicy: Qt.NoFocus
-                    onClicked: backend.copyCsv()
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Label {
+                        objectName: "status"
+                        Layout.fillWidth: true
+                        text: win.status + (backend.updated.length ? " · " + backend.updated : "")
+                        elide: Text.ElideRight
+                        color: theme.colors.muted || theme.foreground
+                    }
+                    Button {
+                        text: qsTr("Add")
+                        visible: win.page === "overview"
+                        Material.roundedScale: theme.radius
+                        focusPolicy: Qt.NoFocus
+                        onClicked: addDialog.open()
+                    }
+                    Button {
+                        text: qsTr("Copy rate")
+                        Material.roundedScale: theme.radius
+                        focusPolicy: Qt.NoFocus
+                        enabled: win.current !== null
+                        onClicked: backend.copyRate(win.selected)
+                    }
+                    Button {
+                        text: qsTr("Copy CSV")
+                        Material.roundedScale: theme.radius
+                        focusPolicy: Qt.NoFocus
+                        onClicked: backend.copyCsv()
+                    }
                 }
             }
         }
     }
 
-    // Adding a pair: type a code, Enter accepts.
+    function commitAdd() {
+        if (addField.text.trim() !== "")
+            backend.addTarget(addField.text.trim().toUpperCase());
+        addField.text = "";
+    }
+
+    // Adding a pair from the overview: type a code, Enter accepts.
     Dialog {
         id: addDialog
         objectName: "addDialog"
@@ -358,16 +762,18 @@ ApplicationWindow {
                     { keys: "C", action: qsTr("Copy the selected rate") },
                     { keys: "E", action: qsTr("Copy every rate as CSV") },
                     { keys: "Up Down", action: qsTr("Move between pairs") },
-                    { keys: "?", action: qsTr("Show or hide the shortcuts") },
+                    { keys: "Ctrl+1 Ctrl+2", action: qsTr("Switch between overview and conversion") },
+                    { keys: "? F1", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]
                 delegate: RowLayout {
                     required property var modelData
                     spacing: 24
                     Label {
-                        Layout.preferredWidth: 88
+                        Layout.preferredWidth: 120
                         text: modelData.keys
                         color: theme.accent
+                        font.family: win.mono
                         font.bold: true
                     }
                     Label { text: modelData.action }

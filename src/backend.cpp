@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QSettings>
 #include <QUrlQuery>
 #include <algorithm>
 
@@ -24,10 +25,23 @@ QString formatRate(double value) {
 }
 } // namespace
 
-Backend::Backend(const QUrl &apiBase, const QString &catalog, QObject *parent)
+Backend::Backend(const QUrl &apiBase, const QString &catalog, const QString &settingsFile, QObject *parent)
     : QObject(parent),
-      m_apiBase(apiBase.isEmpty() ? QUrl("https://api.frankfurter.dev/v2") : apiBase) {
+      m_apiBase(apiBase.isEmpty() ? QUrl("https://api.frankfurter.dev/v2") : apiBase),
+      m_settingsFile(settingsFile) {
     m_targets = kDefaultTargets.split(',');
+    // What the user picked last time, before anything is fetched, so the first
+    // request already asks for the right base and range.
+    if (!m_settingsFile.isEmpty()) {
+        QSettings settings(m_settingsFile, QSettings::IniFormat);
+        m_base = settings.value("base", m_base).toString();
+        m_rangeDays = settings.value("rangeDays", m_rangeDays).toInt();
+        const QStringList saved = settings.value("targets").toStringList();
+        if (!saved.isEmpty())
+            m_targets = saved;
+        for (const QString &key : settings.childKeys())
+            m_preferences.insert(key, settings.value(key).toString());
+    }
     connect(&m_network, &QNetworkAccessManager::finished, this, [this](QNetworkReply *reply) {
         reply->deleteLater();
         m_busy = false;
@@ -46,6 +60,10 @@ void Backend::setBase(const QString &base) {
         return;
     m_base = base;
     emit baseChanged();
+    savePreference("base", base);
+    // The pairs are quoted against the old base, so none of them survive.
+    m_series.clear();
+    rebuildRows();
     fetch();
 }
 
@@ -55,7 +73,24 @@ void Backend::setRangeDays(int days) {
         return;
     m_rangeDays = days;
     emit rangeChanged();
+    savePreference("rangeDays", QString::number(days));
     fetch();
+}
+
+QString Backend::preference(const QString &key, const QString &fallback) const {
+    return m_preferences.value(key, fallback);
+}
+
+void Backend::savePreference(const QString &key, const QString &value) {
+    m_preferences.insert(key, value);
+    if (m_settingsFile.isEmpty())
+        return;
+    QSettings settings(m_settingsFile, QSettings::IniFormat);
+    settings.setValue(key, value);
+}
+
+void Backend::saveTargets() {
+    savePreference("targets", m_targets.join(','));
 }
 
 void Backend::setStatus(const QString &code, const QString &detail) {
@@ -202,6 +237,7 @@ void Backend::addTarget(const QString &code) {
     }
     m_targets << upper;
     emit targetsChanged();
+    saveTargets();
     fetch();
 }
 
@@ -209,6 +245,7 @@ void Backend::removeTarget(const QString &code) {
     if (!m_targets.removeOne(code))
         return;
     emit targetsChanged();
+    saveTargets();
     m_series.remove(code);
     rebuildRows();
 }
@@ -229,12 +266,21 @@ QString Backend::csv() const {
 void Backend::copyRate(int index) {
     if (index < 0 || index >= m_rows.size())
         return;
-    const QVariantMap row = m_rows.at(index).toMap();
-    const QString text = tr("1 %1 = %2 %3 (%4)")
-                             .arg(m_base, row.value("rateText").toString(), row.value("quote").toString(),
-                                  row.value("date").toString());
-    QGuiApplication::clipboard()->setText(text);
-    setStatus("copied", row.value("quote").toString());
+    copyQuote(m_rows.at(index).toMap().value("quote").toString());
+}
+
+void Backend::copyQuote(const QString &quote) {
+    for (const QVariant &entry : m_rows) {
+        const QVariantMap row = entry.toMap();
+        if (row.value("quote").toString() != quote)
+            continue;
+        const QString text = tr("1 %1 = %2 %3 (%4)")
+                                 .arg(m_base, row.value("rateText").toString(), quote,
+                                      row.value("date").toString());
+        QGuiApplication::clipboard()->setText(text);
+        setStatus("copied", quote);
+        return;
+    }
 }
 
 void Backend::copyCsv() {
