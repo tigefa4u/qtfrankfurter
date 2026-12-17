@@ -2,7 +2,9 @@
 
 #include <QHash>
 #include <QNetworkAccessManager>
+#include <QDate>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QUrl>
 #include <QVariantList>
@@ -30,6 +32,12 @@ class Backend : public QObject {
     // offers history that isn't there.
     Q_PROPERTY(QString earliest READ earliest NOTIFY coverageChanged)
     Q_PROPERTY(QString latest READ latest NOTIFY coverageChanged)
+    // What the table shows: the live range the picker chose, one snapshot
+    // date, or an explicit from-to range.
+    Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY datesChanged)
+    Q_PROPERTY(QString snapshotDate READ snapshotDate WRITE setSnapshotDate NOTIFY datesChanged)
+    Q_PROPERTY(QString dateFrom READ dateFrom WRITE setDateFrom NOTIFY datesChanged)
+    Q_PROPERTY(QString dateTo READ dateTo WRITE setDateTo NOTIFY datesChanged)
     // The bank sentinels behind the selected pair's rate.
     Q_PROPERTY(QVariantMap sources READ sources NOTIFY sourcesChanged)
     Q_PROPERTY(QString sourcesQuote READ sourcesQuote NOTIFY sourcesChanged)
@@ -56,6 +64,14 @@ public:
     QString updated() const { return m_updated; }
     QString earliest() const { return m_earliest; }
     QString latest() const { return m_latest; }
+    QString mode() const { return m_mode; }
+    void setMode(const QString &mode);
+    QString snapshotDate() const { return m_snapshotDate; }
+    void setSnapshotDate(const QString &date);
+    QString dateFrom() const { return m_dateFrom; }
+    void setDateFrom(const QString &date);
+    QString dateTo() const { return m_dateTo; }
+    void setDateTo(const QString &date);
     QVariantMap sources() const { return m_sources; }
     QString sourcesQuote() const { return m_sourcesQuote; }
     bool sourcesBusy() const { return m_sourcesReply != nullptr; }
@@ -68,6 +84,8 @@ public:
     Q_INVOKABLE void copyCsv();
     Q_INVOKABLE void loadSources(const QString &quote);
     Q_INVOKABLE QString nameOf(const QString &code) const;
+    Q_INVOKABLE QString symbolOf(const QString &code) const;
+    Q_INVOKABLE QString startOf(const QString &code) const;
     Q_INVOKABLE QString csv() const;
     Q_INVOKABLE QString preference(const QString &key, const QString &fallback = {}) const;
     Q_INVOKABLE void savePreference(const QString &key, const QString &value);
@@ -81,6 +99,7 @@ signals:
     void busyChanged();
     void statusChanged();
     void coverageChanged();
+    void datesChanged();
     void sourcesChanged();
 
 private:
@@ -90,7 +109,9 @@ private:
     void fetch();
     void fetchCoverage();
     void fetchProviders();
+    void fetchCurrency(const QString &code);
     void read(const QByteArray &body);
+    void readCurrency(const QByteArray &body);
     void readCoverage(const QByteArray &body);
     void readSources(const QByteArray &body);
     void readProviders(const QByteArray &body);
@@ -109,12 +130,25 @@ private:
     QString m_base = "USD";
     int m_rangeDays = 30;
     bool m_busy = false;
+    // A change made while a request is in flight asks again once it lands,
+    // rather than being dropped.
+    bool m_refetch = false;
     bool m_loaded = false;
     QString m_statusCode = "starting";
     QString m_statusDetail;
     QString m_updated;
     QString m_earliest;
     QString m_latest;
+    QString m_mode = "live";
+    QString m_snapshotDate;
+    QString m_dateFrom;
+    QString m_dateTo;
+    // The first date the last request covered, so a pair that starts later is
+    // marked rather than drawn as a gap.
+    QDate m_windowStart;
+    // /currency/{code}: the symbol to show, and when the currency starts.
+    QHash<QString, QVariantMap> m_info;
+    QSet<QString> m_infoAsked;
     // The provider endpoint's names, fetched once, so the sources pane can say
     // which central bank a key is.
     QHash<QString, QString> m_providerNames;

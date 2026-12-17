@@ -406,6 +406,82 @@ private slots:
         QCOMPARE(server.lastPathFor("/rate/"), QString("/rate/USD/IDR?expand=providers"));
     }
 
+    void backendAsksForOneDate() {
+        // Snapshot mode sends date= and nothing else about the window: the
+        // rates exactly as they were that day.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/currencies.json", R"([{"iso_code":"EUR","name":"Euro","type":"currency"},
+                                                             {"iso_code":"IDR","name":"Indonesian Rupiah","type":"currency"}])"));
+        RatesServer server;
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/currencies.json");
+
+        backend.setMode("snapshot");
+        backend.setSnapshotDate("2026-12-16");
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
+        const QString path = server.lastPathFor("/rates?");
+        QVERIFY(path.contains("date=2026-12-16"));
+        QVERIFY(!path.contains("from="));
+        QVERIFY(!path.contains("to="));
+        QVERIFY(!path.contains("group="));
+    }
+
+    void backendAsksForAnExplicitRange() {
+        // A from-to span carries both ends, groups past a quarter, and keeps
+        // its ends in order when one is typed past the other.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/missing.json");
+
+        backend.setMode("range");
+        backend.setDateFrom("2025-01-01");
+        backend.setDateTo("2025-12-31");
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
+        QString path = server.lastPathFor("/rates?");
+        QVERIFY(path.contains("from=2025-01-01"));
+        QVERIFY(path.contains("to=2025-12-31"));
+        QVERIFY(path.contains("group=month"));
+
+        // Ten days is short enough to keep every day.
+        backend.setDateFrom("2026-12-01");
+        backend.setDateTo("2026-12-10");
+        // The two changes arrive while the previous request is in flight, so
+        // the second asks again rather than being dropped: wait for that one.
+        QTRY_VERIFY_WITH_TIMEOUT(server.lastPathFor("/rates?").contains("from=2026-12-01")
+                                 && server.lastPathFor("/rates?").contains("to=2026-12-10"), 5000);
+        QVERIFY(!server.lastPathFor("/rates?").contains("group="));
+
+        // From after to is refused rather than asked for: the to follows the
+        // from so the span is never empty.
+        backend.setDateFrom("2026-12-20");
+        QCOMPARE(backend.dateTo(), QString("2026-12-20"));
+    }
+
+    void backendReadsCurrencySymbolsAndStarts() {
+        // /currency/{code} brings the symbol the table shows and the first date
+        // the currency exists, which marks a pair whose history starts late.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/currencies.json", R"([{"iso_code":"IDR","name":"Indonesian Rupiah","type":"currency"},
+                                                             {"iso_code":"ZWL","name":"Zimbabwe Dollar","type":"currency"}])"));
+        RatesServer server;
+        server.route("/currency/IDR", R"({"iso_code":"IDR","iso_numeric":"360","name":"Indonesian Rupiah",
+                                           "symbol":"Rp","type":"currency","start_date":"1993-01-05"})");
+        server.route("/currency/ZWL", R"({"iso_code":"ZWL","iso_numeric":"932","name":"Zimbabwe Dollar",
+                                           "symbol":"Z$","type":"currency","start_date":"2020-01-01"})");
+        server.route("/currency/USD", R"({"iso_code":"USD","symbol":"$","start_date":"1948-06-21"})");
+        server.route("/coverage", R"({"base":"USD","start_date":"2020-01-01","end_date":"2026-12-17"})");
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/currencies.json");
+
+        QTRY_COMPARE(backend.symbolOf("IDR"), QString("Rp"));
+        QCOMPARE(backend.symbolOf("USD"), QString("$"));
+        QCOMPARE(backend.startOf("IDR"), QString("1993-01-05"));
+        QTRY_VERIFY(server.lastPathFor("/currency/IDR").size() > 0);
+        // Only the base and the watched pairs are asked about.
+        QVERIFY(server.lastPathFor("/currency/ZWL").isEmpty());
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());

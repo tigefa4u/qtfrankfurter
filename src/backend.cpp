@@ -52,12 +52,31 @@ Backend::Backend(const QUrl &apiBase, const QString &catalog, const QString &set
       m_apiBase(apiBase.isEmpty() ? QUrl("https://api.frankfurter.dev/v2") : apiBase),
       m_settingsFile(settingsFile) {
     m_targets = kDefaultTargets.split(',');
+    const QDate today = QDate::currentDate();
+    m_snapshotDate = today.toString(Qt::ISODate);
+    m_dateTo = m_snapshotDate;
+    m_dateFrom = today.addDays(-30).toString(Qt::ISODate);
     // What the user picked last time, before anything is fetched, so the first
     // request already asks for the right base and range.
     if (!m_settingsFile.isEmpty()) {
         QSettings settings(m_settingsFile, QSettings::IniFormat);
         m_base = settings.value("base", m_base).toString();
         m_rangeDays = settings.value("rangeDays", m_rangeDays).toInt();
+        // The window's own mode and dates come back too, so a snapshot stays
+        // a snapshot across restarts.
+        const QString mode = settings.value("mode", m_mode).toString();
+        if (mode == QLatin1String("live") || mode == QLatin1String("snapshot")
+            || mode == QLatin1String("range"))
+            m_mode = mode;
+        const QString snapshot = settings.value("snapshotDate").toString();
+        if (QDate::fromString(snapshot, Qt::ISODate).isValid())
+            m_snapshotDate = snapshot;
+        const QString from = settings.value("dateFrom").toString();
+        const QString to = settings.value("dateTo").toString();
+        if (QDate::fromString(from, Qt::ISODate).isValid())
+            m_dateFrom = from;
+        if (QDate::fromString(to, Qt::ISODate).isValid())
+            m_dateTo = to;
         const QStringList saved = settings.value("targets").toStringList();
         if (!saved.isEmpty())
             m_targets = saved;
@@ -79,6 +98,10 @@ Backend::Backend(const QUrl &apiBase, const QString &catalog, const QString &set
         // report the fetch as finished.
         m_busy = false;
         emit busyChanged();
+        if (m_refetch) {
+            m_refetch = false;
+            fetch();
+        }
         if (reply->error() != QNetworkReply::NoError) {
             setStatus("offline", reply->errorString());
             return;
@@ -86,12 +109,19 @@ Backend::Backend(const QUrl &apiBase, const QString &catalog, const QString &set
         const QByteArray body = reply->readAll();
         if (kind == QLatin1String("coverage"))
             readCoverage(body);
+        else if (kind == QLatin1String("currency"))
+            readCurrency(body);
         else if (kind == QLatin1String("providers"))
             readProviders(body);
         else
             read(body);
     });
     loadCatalog(catalog.isEmpty() ? QStringLiteral(":/currencies.json") : catalog);
+    // Besides the name, /currency/{code} carries the symbol and the first date
+    // the currency exists, which the table and the range picker need.
+    fetchCurrency(m_base);
+    for (const QString &code : m_targets)
+        fetchCurrency(code);
     // The range picker can't offer more history than the base currency has,
     // and the sources pane names the banks, so both come from the API.
     fetchCoverage();
@@ -123,6 +153,64 @@ void Backend::setRangeDays(int days) {
     emit rangeChanged();
     savePreference("rangeDays", QString::number(days));
     fetch();
+}
+
+// The three ways the table can be filled: the live range the picker chose,
+// one date, or an explicit from-to span.
+void Backend::setMode(const QString &mode) {
+    if (mode != QLatin1String("live") && mode != QLatin1String("snapshot") && mode != QLatin1String("range"))
+        return;
+    if (mode == m_mode)
+        return;
+    m_mode = mode;
+    emit datesChanged();
+    savePreference("mode", mode);
+    fetch();
+}
+
+void Backend::setSnapshotDate(const QString &date) {
+    if (QDate::fromString(date, Qt::ISODate).isValid() == false || date == m_snapshotDate)
+        return;
+    m_snapshotDate = date;
+    emit datesChanged();
+    savePreference("snapshotDate", date);
+    if (m_mode == QLatin1String("snapshot"))
+        fetch();
+}
+
+void Backend::setDateFrom(const QString &date) {
+    if (!QDate::fromString(date, Qt::ISODate).isValid() || date == m_dateFrom)
+        return;
+    m_dateFrom = date;
+    // A from after the to would ask for an empty span.
+    if (m_dateTo < m_dateFrom)
+        m_dateTo = m_dateFrom;
+    emit datesChanged();
+    savePreference("dateFrom", date);
+    savePreference("dateTo", m_dateTo);
+    if (m_mode == QLatin1String("range"))
+        fetch();
+}
+
+void Backend::setDateTo(const QString &date) {
+    if (!QDate::fromString(date, Qt::ISODate).isValid() || date == m_dateTo)
+        return;
+    m_dateTo = date;
+    if (m_dateFrom > m_dateTo)
+        m_dateFrom = m_dateTo;
+    emit datesChanged();
+    savePreference("dateTo", date);
+    savePreference("dateFrom", m_dateFrom);
+    if (m_mode == QLatin1String("range"))
+        fetch();
+}
+
+QString Backend::symbolOf(const QString &code) const {
+    return m_info.value(code).value("symbol").toString();
+}
+
+QString Backend::startOf(const QString &code) const {
+    return m_info.value(code).value("start").toString();
 }
 
 QString Backend::preference(const QString &key, const QString &fallback) const {
@@ -186,8 +274,10 @@ void Backend::refresh() {
 }
 
 void Backend::fetch() {
-    if (m_busy)
+    if (m_busy) {
+        m_refetch = true;
         return;
+    }
     QStringList quotes;
     for (const QString &code : m_targets)
         if (code != m_base)
@@ -202,19 +292,36 @@ void Backend::fetch() {
     url.setPath(url.path() + "/rates");
     QUrlQuery query;
     query.addQueryItem("base", m_base);
-    // The range the user picked, but never before the history the base
-    // currency has: no request for years that would come back empty.
-    QDate from = QDate::currentDate().addDays(-m_rangeDays);
-    const QDate earliest = earliestAllowed(m_earliest);
-    if (from < earliest)
-        from = earliest;
-    query.addQueryItem("from", from.toString(Qt::ISODate));
     query.addQueryItem("quotes", quotes.join(','));
-    // Daily bars for a short range, one bar a month once there are too many to
-    // draw: a five-year range is 60 points rather than 1300.
-    if (m_rangeDays > 90)
+
+    QDate from, to;
+    if (m_mode == QLatin1String("snapshot")) {
+        // One date, exactly as the endpoint takes it: the rates that day.
+        const QDate date = QDate::fromString(m_snapshotDate, Qt::ISODate);
+        query.addQueryItem("date", date.toString(Qt::ISODate));
+        from = date;
+    } else if (m_mode == QLatin1String("range")) {
+        from = QDate::fromString(m_dateFrom, Qt::ISODate);
+        to = QDate::fromString(m_dateTo, Qt::ISODate);
+        query.addQueryItem("from", from.toString(Qt::ISODate));
+        query.addQueryItem("to", to.toString(Qt::ISODate));
+    } else {
+        // The range the user picked, but never before the history the base
+        // currency has: no request for years that would come back empty.
+        from = QDate::currentDate().addDays(-m_rangeDays);
+        const QDate earliest = earliestAllowed(m_earliest);
+        if (from < earliest)
+            from = earliest;
+        query.addQueryItem("from", from.toString(Qt::ISODate));
+    }
+
+    // Daily bars while there are few enough to draw, one bar a month past a
+    // quarter: a five-year range is 60 points rather than 1300.
+    const int span = from.isValid() && to.isValid() ? from.daysTo(to) : m_rangeDays;
+    if (m_mode != QLatin1String("snapshot") && span > 90)
         query.addQueryItem("group", "month");
     url.setQuery(query);
+    m_windowStart = from;
 
     m_busy = true;
     emit busyChanged();
@@ -235,6 +342,30 @@ void Backend::fetchProviders() {
     QUrl url(m_apiBase);
     url.setPath(url.path() + "/providers");
     m_network.get(request(url, "providers"));
+}
+
+void Backend::fetchCurrency(const QString &code) {
+    if (code.isEmpty() || m_infoAsked.contains(code))
+        return;
+    m_infoAsked.insert(code);
+    QUrl url(m_apiBase);
+    url.setPath(url.path() + "/currency/" + code);
+    m_network.get(request(url, "currency"));
+}
+
+void Backend::readCurrency(const QByteArray &body) {
+    const QJsonObject object = QJsonDocument::fromJson(body).object();
+    const QString code = object.value("iso_code").toString();
+    if (code.isEmpty())
+        return;
+    m_info.insert(code, QVariantMap{
+        {"symbol", object.value("symbol").toString()},
+        {"start", object.value("start_date").toString()},
+        {"numeric", object.value("iso_numeric").toString()},
+    });
+    // The table shows a symbol the moment it arrives.
+    rebuildRows();
+    emit currenciesChanged();
 }
 
 void Backend::readCoverage(const QByteArray &body) {
@@ -318,8 +449,16 @@ void Backend::rebuildRows() {
             if (previous > 0)
                 pct = (rate / previous - 1) * 100;
         }
+        // A currency that starts after the window's first date has no marks
+        // before then; saying so beats a trend line that looks flat.
+        const QString start = startOf(quote);
+        const bool partial = !start.isEmpty() && m_windowStart.isValid()
+                             && QDate::fromString(start, Qt::ISODate) > m_windowStart;
         rows.append(QVariantMap{
             {"quote", quote},
+            {"symbol", symbolOf(quote)},
+            {"partial", partial},
+            {"start", start},
             {"name", nameOf(quote)},
             {"rate", rate},
             {"rateText", formatRate(rate)},

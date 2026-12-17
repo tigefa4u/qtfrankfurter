@@ -59,6 +59,12 @@ ApplicationWindow {
     // What the range picker is showing, in the unit it was picked in: past 90
     // days the bars are monthly, and past a year the span reads in years.
     readonly property string historyText: {
+        if (backend.mode === "snapshot")
+            return qsTr("Base %1 · rates on %2").arg(backend.base).arg(backend.snapshotDate)
+        if (backend.mode === "range")
+            return qsTr("Base %1 · %2 to %3 · %4")
+                .arg(backend.base).arg(backend.dateFrom).arg(backend.dateTo)
+                .arg(win.spanText(backend.dateFrom, backend.dateTo))
         if (backend.rangeDays > 365)
             return qsTr("Base %1 · %2-year history · monthly averages")
                 .arg(backend.base).arg(Math.round(backend.rangeDays / 365));
@@ -67,6 +73,15 @@ ApplicationWindow {
                 .arg(backend.base).arg(backend.rangeDays);
         return qsTr("Base %1 · %2-day history · daily reference rates")
             .arg(backend.base).arg(backend.rangeDays);
+    }
+    function spanText(from, to) {
+        const days = new Date(to) - new Date(from);
+        if (!isFinite(days) || days < 0)
+            return qsTr("daily reference rates");
+        const count = Math.round(days / 86400000);
+        if (count > 90)
+            return qsTr("monthly averages");
+        return qsTr("daily reference rates");
     }
     function goTo(page) {
         win.page = page;
@@ -306,6 +321,90 @@ ApplicationWindow {
                         onActivated: backend.rangeDays = days[currentIndex]
                     }
 
+                    // The live range, one date, or a from-to span the user picks.
+                    Label {
+                        text: qsTr("Show")
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
+                        font.pixelSize: 12
+                    }
+                    ComboBox {
+                        id: modeBox
+                        Layout.fillWidth: true
+                        Material.roundedScale: theme.radius
+                        readonly property var modes: ["live", "snapshot", "range"]
+                        model: [qsTr("Latest"), qsTr("One date"), qsTr("Date range")]
+                        Component.onCompleted: currentIndex = Math.max(0, modes.indexOf(backend.mode))
+                        onActivated: backend.mode = modes[currentIndex]
+                    }
+
+                    // A date the API answers for; an empty field reads as today.
+                    Label {
+                        visible: backend.mode === "snapshot"
+                        text: qsTr("Date")
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
+                        font.pixelSize: 12
+                    }
+                    TextField {
+                        id: snapshotField
+                        objectName: "snapshotField"
+                        visible: backend.mode === "snapshot"
+                        Layout.fillWidth: true
+                        text: backend.snapshotDate
+                        placeholderText: "yyyy-MM-dd"
+                        inputMask: "0000-00-00"
+                        font.family: win.mono
+                        onEditingFinished: {
+                            if (backend.snapshotDate === text)
+                                return;
+                            backend.snapshotDate = text.length === 10 ? text : Qt.formatDate(new Date(), "yyyy-MM-dd");
+                        }
+                    }
+
+                    Label {
+                        visible: backend.mode === "range"
+                        text: qsTr("From")
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
+                        font.pixelSize: 12
+                    }
+                    TextField {
+                        id: fromField
+                        objectName: "fromField"
+                        visible: backend.mode === "range"
+                        Layout.fillWidth: true
+                        text: backend.dateFrom
+                        placeholderText: "yyyy-MM-dd"
+                        inputMask: "0000-00-00"
+                        font.family: win.mono
+                        onEditingFinished: {
+                            if (text.length === 10 && text !== backend.dateFrom)
+                                backend.dateFrom = text;
+                        }
+                    }
+                    Label {
+                        visible: backend.mode === "range"
+                        text: qsTr("To")
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
+                        font.pixelSize: 12
+                    }
+                    TextField {
+                        id: toField
+                        objectName: "toField"
+                        visible: backend.mode === "range"
+                        Layout.fillWidth: true
+                        text: backend.dateTo
+                        placeholderText: "yyyy-MM-dd"
+                        inputMask: "0000-00-00"
+                        font.family: win.mono
+                        onEditingFinished: {
+                            if (text.length === 10 && text !== backend.dateTo)
+                                backend.dateTo = text;
+                        }
+                    }
+
                     // The history a range can actually draw, from /coverage:
                     // a pair that starts in 2001 says so instead of offering
                     // 1948 and then drawing a gap.
@@ -319,9 +418,8 @@ ApplicationWindow {
                         font.family: win.mono
                         font.pixelSize: 11
                     }
-
                     Label {
-                        text: qsTr("v0.2.0 · Preview")
+                        text: qsTr("v0.3.0 · Preview")
                         color: theme.colors.muted || theme.foreground
                         font.family: win.mono
                         font.pixelSize: 11
@@ -510,6 +608,9 @@ ApplicationWindow {
                                         Label {
                                             Layout.fillWidth: true
                                             text: backend.base + " / " + modelData.quote
+                                                  + (modelData.partial && modelData.start.length
+                                                     ? "   " + qsTr("from %1").arg(modelData.start.substring(0, 4))
+                                                     : "")
                                             font.family: win.mono
                                             elide: Text.ElideRight
                                         }
@@ -660,7 +761,8 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: win.amountText(win.amount * modelData.rate)
+                                text: (modelData.symbol ? modelData.symbol + " " : "")
+                                      + win.amountText(win.amount * modelData.rate)
                                 font.family: win.mono
                                 font.pixelSize: 17
                                 elide: Text.ElideRight

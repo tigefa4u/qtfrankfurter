@@ -28,6 +28,7 @@ Then open **qtfrankfurter** from the app launcher, or run `qtfrankfurter`.
 | E | Copy every rate as CSV |
 | S | Show where the selected rate comes from |
 | Ctrl+1 / Ctrl+2 | Overview / Conversion |
+| Ctrl+1 / Ctrl+2 | Overview / Conversion |
 | ? or F1 | Show or hide the shortcuts |
 | Q | Quit |
 
@@ -39,6 +40,8 @@ Double-clicking a row copies its rate. The window follows the Omarchy theme's co
 - **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day/1-year/5-year trend line; past 90 days Frankfurter is asked for monthly bars (`group=month`), so a five-year range stays a readable 60 points. **Conversion** turns one amount into every pair.
 - The base currency, the range, the watched pairs, and the page persist between runs (`~/.config/qtfrankfurter/settings.ini`). Ships English, Danish, and Indonesian; it follows the Omarchy language live.
 - **Sources** (`S`) names the central banks behind the selected pair's rate, with each bank's own date: a source that published a day earlier than the aggregate is flagged `older`, never passed off as today's.
+- **Show** picks what the table answers for: the latest range, **one date** (`/rates?date=`), or an explicit **from-to span** (`/rates?from=&to=`), which groups by month past a quarter.
+- Each currency's symbol comes from `/currency/{code}`, so the conversion reads `Rp 18,428` rather than a bare number, and a pair whose history starts after the window says so instead of drawing a flat line.
 - The range picker starts where `/coverage` says the base currency's history begins, so it never offers years that come back empty.
 - Says what went wrong in the window when the network or the response fails, instead of showing stale numbers as if they were new.
 - Adds and removes pairs from the full 161-currency catalogue Frankfurter serves, and holds USD/EUR/GBP/JPY/CNY/SGD/MYR/AUD by default.
