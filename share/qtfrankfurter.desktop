@@ -2,8 +2,10 @@
 Type=Application
 Name=qtfrankfurter
 Name[da]=qtfrankfurter
+Name[id]=qtfrankfurter
 Comment=Daily exchange rates from Frankfurter
 Comment[da]=Daglige valutakurser fra Frankfurter
+Comment[id]=Kurs harian dari Frankfurter
 Exec=qtfrankfurter %f
 Icon=qtfrankfurter
 Terminal=false

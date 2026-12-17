@@ -285,7 +285,7 @@ ApplicationWindow {
                     }
 
                     Label {
-                        text: qsTr("v0.1.1 · Preview")
+                        text: qsTr("v0.1.2 · Preview")
                         color: theme.colors.muted || theme.foreground
                         font.family: win.mono
                         font.pixelSize: 11

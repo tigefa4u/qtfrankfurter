@@ -6,5 +6,6 @@
         <file alias="qtfrankfurter.svg">../share/qtfrankfurter.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="i18n/id.json">i18n/id.json</file>
     </qresource>
 </RCC>

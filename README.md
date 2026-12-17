@@ -34,7 +34,7 @@ Double-clicking a row copies its rate. The window follows the Omarchy theme's co
 
 - A frameless window with the accent frame, a workspace sidebar, and a monospace title, following the Omarchy theme's colours, light or dark.
 - **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day trend line; **Conversion** turns one amount into every pair.
-- The base currency, the range, the watched pairs, and the page persist between runs (`~/.config/qtfrankfurter/settings.ini`).
+- The base currency, the range, the watched pairs, and the page persist between runs (`~/.config/qtfrankfurter/settings.ini`). Ships English, Danish, and Indonesian; it follows the Omarchy language live.
 - Says what went wrong in the window when the network or the response fails, instead of showing stale numbers as if they were new.
 - Adds and removes pairs from the full 161-currency catalogue Frankfurter serves, and holds USD/EUR/GBP/JPY/CNY/SGD/MYR/AUD by default.
 - Copies a rate as `1 USD = 18412 IDR (2026-12-17)`, or the whole set as CSV, to the clipboard.
