@@ -50,6 +50,24 @@ ApplicationWindow {
         const decimals = value >= 1000 ? 0 : value >= 10 ? 2 : value >= 1 ? 3 : 5;
         return value.toLocaleString(Qt.locale(), "f", decimals);
     }
+    function showSources() {
+        if (!win.current)
+            return;
+        backend.loadSources(win.current.quote);
+        sourcesDialog.open();
+    }
+    // What the range picker is showing, in the unit it was picked in: past 90
+    // days the bars are monthly, and past a year the span reads in years.
+    readonly property string historyText: {
+        if (backend.rangeDays > 365)
+            return qsTr("Base %1 · %2-year history · monthly averages")
+                .arg(backend.base).arg(Math.round(backend.rangeDays / 365));
+        if (backend.rangeDays > 90)
+            return qsTr("Base %1 · %2-day history · monthly averages")
+                .arg(backend.base).arg(backend.rangeDays);
+        return qsTr("Base %1 · %2-day history · daily reference rates")
+            .arg(backend.base).arg(backend.rangeDays);
+    }
     function goTo(page) {
         win.page = page;
         backend.savePreference("page", page);
@@ -82,6 +100,7 @@ ApplicationWindow {
     Shortcut { sequence: "E"; enabled: !typing; onActivated: backend.copyCsv() }
     Shortcut { sequence: "Up"; enabled: !typing; onActivated: win.selected = Math.max(0, win.selected - 1) }
     Shortcut { sequence: "Down"; enabled: !typing; onActivated: win.selected = Math.min(backend.rows.length - 1, win.selected + 1) }
+    Shortcut { sequence: "S"; enabled: !typing && current; onActivated: win.showSources() }
     Shortcut { sequence: "Ctrl+1"; onActivated: goTo("overview") }
     Shortcut { sequence: "Ctrl+2"; onActivated: goTo("convert") }
     Shortcut { sequence: "Escape"; enabled: !typing; onActivated: Qt.quit() }
@@ -278,14 +297,31 @@ ApplicationWindow {
                         id: rangeBox
                         Layout.fillWidth: true
                         Material.roundedScale: theme.radius
-                        readonly property var days: [7, 30, 90]
-                        model: [qsTr("7 days"), qsTr("30 days"), qsTr("90 days")]
+                        // Past 90 days the backend asks for monthly bars, so a
+                        // five-year range stays a readable 60 points.
+                        readonly property var days: [7, 30, 90, 365, 1825]
+                        model: [qsTr("7 days"), qsTr("30 days"), qsTr("90 days"),
+                                qsTr("1 year"), qsTr("5 years")]
                         Component.onCompleted: currentIndex = Math.max(0, days.indexOf(backend.rangeDays))
                         onActivated: backend.rangeDays = days[currentIndex]
                     }
 
+                    // The history a range can actually draw, from /coverage:
+                    // a pair that starts in 2001 says so instead of offering
+                    // 1948 and then drawing a gap.
                     Label {
-                        text: qsTr("v0.1.2 · Preview")
+                        objectName: "coverage"
+                        visible: backend.earliest.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("History from %1").arg(backend.earliest.substring(0, 4))
+                        color: theme.colors.muted || theme.foreground
+                        font.family: win.mono
+                        font.pixelSize: 11
+                    }
+
+                    Label {
+                        text: qsTr("v0.2.0 · Preview")
                         color: theme.colors.muted || theme.foreground
                         font.family: win.mono
                         font.pixelSize: 11
@@ -329,7 +365,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: win.page === "convert"
                                 ? qsTr("Convert from %1 · daily reference rates").arg(backend.base)
-                                : qsTr("Base %1 · %2-day history · daily reference rates").arg(backend.base).arg(backend.rangeDays)
+                                : win.historyText
                             color: theme.colors.muted || theme.foreground
                             elide: Text.ElideRight
                         }
@@ -679,6 +715,14 @@ ApplicationWindow {
                         onClicked: addDialog.open()
                     }
                     Button {
+                        text: qsTr("Sources")
+                        visible: win.page === "overview"
+                        Material.roundedScale: theme.radius
+                        focusPolicy: Qt.NoFocus
+                        enabled: win.current !== null
+                        onClicked: win.showSources()
+                    }
+                    Button {
                         text: qsTr("Copy rate")
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
@@ -737,6 +781,97 @@ ApplicationWindow {
         }
     }
 
+    // The banks behind the selected pair: their own rates, and the day each
+    // one published, so a source that is a day behind can't pass for today's.
+    Dialog {
+        id: sourcesDialog
+        objectName: "sourcesDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        width: Math.min(win.width - 60, 760)
+        title: qsTr("Sources for %1").arg(backend.sourcesQuote)
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection || theme.foreground
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Close
+        onClosed: table.forceActiveFocus()
+
+        ColumnLayout {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            implicitWidth: 680
+            spacing: 8
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Aggregate %1 · %2 · %3 of %4 sources older than it")
+                          .arg(backend.sources.rateText !== undefined ? backend.sources.rateText : "—")
+                          .arg(backend.sources.date !== undefined ? backend.sources.date : "—")
+                          .arg(backend.sources.staleCount !== undefined ? backend.sources.staleCount : 0)
+                          .arg(backend.sources.count !== undefined ? backend.sources.count : 0)
+                color: theme.colors.muted || theme.foreground
+                font.family: win.mono
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+
+            ListView {
+                objectName: "sourcesList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(360, Math.max(80, (backend.sources.count || 0) * 34))
+                clip: true
+                model: backend.sources.list !== undefined ? backend.sources.list : []
+                ScrollBar.vertical: ScrollBar {}
+
+                delegate: RowLayout {
+                    required property var modelData
+                    width: ListView.view.width
+                    height: 34
+                    spacing: 10
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: modelData.name
+                        elide: Text.ElideRight
+                        font.family: win.mono
+                    }
+                    Label {
+                        text: modelData.rateText
+                        horizontalAlignment: Text.AlignRight
+                        Layout.preferredWidth: 100
+                        font.family: win.mono
+                    }
+                    Label {
+                        Layout.preferredWidth: 88
+                        text: modelData.date
+                        color: modelData.stale ? theme.colors.orange : (theme.colors.muted || theme.foreground)
+                        font.family: win.mono
+                        font.pixelSize: 11
+                    }
+                    Label {
+                        Layout.preferredWidth: 44
+                        visible: modelData.stale
+                        text: qsTr("older")
+                        color: theme.colors.orange
+                        font.family: win.mono
+                        font.pixelSize: 11
+                    }
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: (backend.sources.count || 0) === 0
+                horizontalAlignment: Text.AlignHCenter
+                text: backend.sourcesBusy ? qsTr("Fetching sources…") : qsTr("No source data")
+                color: theme.colors.muted || theme.foreground
+            }
+        }
+    }
+
     Popup {
         id: help
         objectName: "help"
@@ -762,6 +897,7 @@ ApplicationWindow {
                     { keys: "C", action: qsTr("Copy the selected rate") },
                     { keys: "E", action: qsTr("Copy every rate as CSV") },
                     { keys: "Up Down", action: qsTr("Move between pairs") },
+                    { keys: "S", action: qsTr("Show where the selected rate comes from") },
                     { keys: "Ctrl+1 Ctrl+2", action: qsTr("Switch between overview and conversion") },
                     { keys: "? F1", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

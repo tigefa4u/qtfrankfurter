@@ -57,16 +57,27 @@ QString fakeHyprctl(const QString &directory) {
 
 // A local HTTP server the backend can be pointed at: each request is answered
 // by whatever body the test last set.
+// A local HTTP server the backend can be pointed at: each request path is
+// answered by the longest route set for it, so /rates, /coverage, /providers,
+// and /rate/{base}/{quote} can differ.
 class RatesServer : public QObject {
 public:
     explicit RatesServer(QObject *parent = nullptr) : QObject(parent) {
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
             while (QTcpSocket *socket = m_server.nextPendingConnection()) {
                 connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
-                    m_paths << QString::fromUtf8(socket->readAll()).split(' ').value(1);
+                    const QString path = QString::fromUtf8(socket->readAll()).split(' ').value(1);
+                    m_paths << path;
+                    QByteArray body;
+                    QString matched;
+                    for (auto it = m_routes.begin(); it != m_routes.end(); ++it)
+                        if (path.startsWith(it.key()) && it.key().size() > matched.size()) {
+                            body = it.value();
+                            matched = it.key();
+                        }
                     const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
-                                                + QByteArray::number(m_body.size()) + "\r\nConnection: close\r\n\r\n"
-                                                + m_body;
+                                                + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n"
+                                                + body;
                     socket->write(response);
                     socket->disconnectFromHost();
                 });
@@ -76,13 +87,21 @@ public:
     }
 
     QUrl base() const { return QUrl(QString("http://127.0.0.1:%1").arg(m_server.serverPort())); }
-    void respond(const QByteArray &body) { m_body = body; }
+    // The same body for every route, for the tests that only care about rates.
+    void respond(const QByteArray &body) { m_routes.insert("/", body); }
+    void route(const QString &prefix, const QByteArray &body) { m_routes.insert(prefix, body); }
     QStringList paths() const { return m_paths; }
     void clearPaths() { m_paths.clear(); }
+    QString lastPathFor(const QString &prefix) const {
+        for (int i = m_paths.size() - 1; i >= 0; --i)
+            if (m_paths[i].startsWith(prefix))
+                return m_paths[i];
+        return {};
+    }
 
 private:
     QTcpServer m_server;
-    QByteArray m_body;
+    QHash<QString, QByteArray> m_routes;
     QStringList m_paths;
 };
 
@@ -224,8 +243,7 @@ private slots:
 
         backend.refresh();
         QTRY_COMPARE(backend.rows().size(), 2);
-        const QString path = server.paths().value(0);
-        QVERIFY(path.startsWith("/rates?"));
+        const QString path = server.lastPathFor("/rates?");
         QVERIFY(path.contains("base=USD"));
         QVERIFY(path.contains("quotes=IDR,EUR,GBP,JPY,CNY,SGD,MYR,AUD"));
 
@@ -301,6 +319,91 @@ private slots:
         QCOMPARE(lines.value(0), QString("date,base,quote,rate"));
         QVERIFY(lines.contains("2026-12-17,USD,IDR,18400.000000"));
         QVERIFY(lines.contains("2026-12-16,USD,EUR,0.900000"));
+    }
+
+    void backendGroupsLongRangesByMonth() {
+        // Past 90 days, one bar a month keeps a five-year range light; inside
+        // it, every day is asked for so a three-month trend stays truthful.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/missing.json");
+
+        backend.refresh();
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
+        QVERIFY(!server.lastPathFor("/rates?").contains("group="));
+
+        server.clearPaths();
+        backend.setRangeDays(365);
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
+        QVERIFY(server.lastPathFor("/rates?").contains("group=month"));
+    }
+
+    void backendStartsAtTheCoveredHistory() {
+        // The range picker can't offer history the base currency doesn't have,
+        // so the request starts where /coverage says the data does, and the
+        // window can read those bounds.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.route("/coverage", R"({"base":"BSD","quotes":null,"providers":null,
+                                      "start_date":"2025-01-01","end_date":"2026-12-17"})");
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/missing.json");
+        QTRY_COMPARE(backend.earliest(), QString("2025-01-01"));
+        QCOMPARE(backend.latest(), QString("2026-12-17"));
+
+        // Ten years asked for, but the history starts in 2025, so the request
+        // starts there rather than at a date that would come back empty.
+        backend.setRangeDays(3650);
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
+        QVERIFY(server.lastPathFor("/rates?").contains("from=2025-01-01"));
+
+        // Inside the history there is nothing to clamp: a short range asks for
+        // the days it means.
+        const QDate from = QDate::currentDate().addDays(-30);
+        backend.setRangeDays(30);
+        server.clearPaths();
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
+        QVERIFY(server.lastPathFor("/rates?").contains("from=" + from.toString(Qt::ISODate)));
+
+        // Coverage follows the base: another base has other bounds.
+        server.route("/coverage", R"({"base":"IDR","start_date":"1993-01-05","end_date":"2026-12-17"})");
+        backend.setBase("IDR");
+        QTRY_COMPARE(backend.earliest(), QString("1993-01-05"));
+    }
+
+    void backendSaysWhereARateComesFrom() {
+        // A pair's aggregated rate hides which bank sent it and on what day, so
+        // the sources pane carries each source's own date and flags one that
+        // published earlier than the aggregate.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.respond(kRates);
+        server.route("/providers", R"([
+            {"key":"BI","name":"Bank Indonesia"},
+            {"key":"BOC","name":"Bank of China"}
+        ])");
+        server.route("/rate/", R"({"date":"2026-12-17","base":"USD","quote":"IDR","rate":18418,
+            "providers":[{"key":"BI","date":"2026-12-17","rate":18417},
+                         {"key":"BOC","date":"2026-12-16","rate":18316}]})");
+        Backend backend(server.base(), dir.path() + "/missing.json");
+        QTest::qWait(100);
+
+        QSignalSpy spy(&backend, &Backend::sourcesChanged);
+        backend.loadSources("IDR");
+        QTRY_COMPARE(backend.sources().value("count").toInt(), 2);
+        QVERIFY(spy.count() >= 2);
+
+        const QVariantList list = backend.sources().value("list").toList();
+        QCOMPARE(list.at(0).toMap().value("name").toString(), QString("Bank Indonesia"));
+        QCOMPARE(list.at(0).toMap().value("rateText").toString(), QString("18417"));
+        QVERIFY(!list.at(0).toMap().value("stale").toBool());
+        // Bank of China's number is a day older, and the pane says so.
+        QCOMPARE(list.at(1).toMap().value("name").toString(), QString("Bank of China"));
+        QCOMPARE(list.at(1).toMap().value("date").toString(), QString("2026-12-16"));
+        QVERIFY(list.at(1).toMap().value("stale").toBool());
+        QCOMPARE(backend.sources().value("staleCount").toInt(), 1);
+        QCOMPARE(server.lastPathFor("/rate/"), QString("/rate/USD/IDR?expand=providers"));
     }
 
     void themeFallsBack() {
@@ -502,6 +605,11 @@ private slots:
         Theme theme(dir.path());
         RatesServer server;
         server.respond(kRates);
+        server.route("/providers", R"([{"key":"BI","name":"Bank Indonesia"},
+                                        {"key":"BOC","name":"Bank of China"}])");
+        server.route("/rate/", R"({"date":"2026-12-17","base":"USD","quote":"IDR","rate":18418,
+            "providers":[{"key":"BI","date":"2026-12-17","rate":18417},
+                         {"key":"BOC","date":"2026-12-16","rate":18316}]})");
         Backend backend(server.base(), dir.path() + "/currencies.json");
 
         QQmlApplicationEngine engine;
@@ -534,8 +642,9 @@ private slots:
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("1 USD = 0.9500 EUR (2026-12-17)"));
 
         // Space fetches again.
+        server.clearPaths();
         QTest::keyClick(window, Qt::Key_Space);
-        QTRY_COMPARE(server.paths().size(), 1);
+        QTRY_VERIFY(!server.lastPathFor("/rates?").isEmpty());
 
         auto *helpOverlay = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_Question);
@@ -543,6 +652,16 @@ private slots:
         // A Material popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!helpOverlay->property("visible").toBool());
+
+        // S shows where the selected rate comes from, and the pane carries a
+        // source that published earlier than the aggregate.
+        auto *sources = window->findChild<QObject *>("sourcesDialog");
+        QVERIFY(sources);
+        QTest::keyClick(window, 'S');
+        QTRY_VERIFY(sources->property("opened").toBool());
+        QTRY_COMPARE(backend.sources().value("count").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!sources->property("visible").toBool());
 
         // A adds a pair: the field takes the keyboard, the dialog's own keys
         // don't leak to the window, and Enter adds the code.

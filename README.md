@@ -4,6 +4,8 @@ Daily exchange rates for the pairs you watch, in one small keyboard-driven windo
 
 ![qtfrankfurter showing rates](screens/overview.png)
 
+![the sources pane for a pair](screens/sources.png)
+
 Rates come from [Frankfurter](https://frankfurter.dev) v2, the open currency API built on ECB and 132 central-bank reference rates: no key, no quota, daily data.
 
 ## Install
@@ -24,6 +26,7 @@ Then open **qtfrankfurter** from the app launcher, or run `qtfrankfurter`.
 | A | Add a pair (ISO code, for example `CHF`) |
 | C | Copy the selected rate |
 | E | Copy every rate as CSV |
+| S | Show where the selected rate comes from |
 | Ctrl+1 / Ctrl+2 | Overview / Conversion |
 | ? or F1 | Show or hide the shortcuts |
 | Q | Quit |
@@ -33,8 +36,10 @@ Double-clicking a row copies its rate. The window follows the Omarchy theme's co
 ## What it does
 
 - A frameless window with the accent frame, a workspace sidebar, and a monospace title, following the Omarchy theme's colours, light or dark.
-- **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day trend line; **Conversion** turns one amount into every pair.
+- **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day/1-year/5-year trend line; past 90 days Frankfurter is asked for monthly bars (`group=month`), so a five-year range stays a readable 60 points. **Conversion** turns one amount into every pair.
 - The base currency, the range, the watched pairs, and the page persist between runs (`~/.config/qtfrankfurter/settings.ini`). Ships English, Danish, and Indonesian; it follows the Omarchy language live.
+- **Sources** (`S`) names the central banks behind the selected pair's rate, with each bank's own date: a source that published a day earlier than the aggregate is flagged `older`, never passed off as today's.
+- The range picker starts where `/coverage` says the base currency's history begins, so it never offers years that come back empty.
 - Says what went wrong in the window when the network or the response fails, instead of showing stale numbers as if they were new.
 - Adds and removes pairs from the full 161-currency catalogue Frankfurter serves, and holds USD/EUR/GBP/JPY/CNY/SGD/MYR/AUD by default.
 - Copies a rate as `1 USD = 18412 IDR (2026-12-17)`, or the whole set as CSV, to the clipboard.
