@@ -110,7 +110,8 @@ jobs:
               -d "{\"tag_name\":\"$TAG\",\"name\":\"${TAG#v}\",\"generate_release_notes\":true}")
           fi
           # Assets upload to uploads.github.com, keyed by the release id, not the tag.
-          release_id=$(printf '%s' "$release" | jq -r .id)
+          # The archlinux container has no jq, so the id is pulled out with grep.
+          release_id=$(printf '%s' "$release" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
           for pkg in ./*.pkg.tar.zst; do
             curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
               --data-binary "@$pkg" \
