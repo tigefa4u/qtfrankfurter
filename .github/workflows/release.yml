@@ -102,16 +102,18 @@ jobs:
           # The archlinux container has no gh, so the release is managed through the
           # REST API with curl. The release usually already exists (created with the
           # tag); only draft one when the tag has no release yet.
-          if ! curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$API/repos/$REPO/releases/tags/$TAG" >/dev/null; then
+          release=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$API/repos/$REPO/releases/tags/$TAG") || release=""
+          if [ -z "$release" ]; then
             # Existing releases title themselves without the leading v (0.6.0 for tag v0.6.0).
-            curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            release=$(curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
               "$API/repos/$REPO/releases" \
-              -d "{\"tag_name\":\"$TAG\",\"name\":\"${TAG#v}\",\"generate_release_notes\":true}" >/dev/null
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"${TAG#v}\",\"generate_release_notes\":true}")
           fi
-          # Upload each package; --data-binary with the octet-stream content type.
+          # Assets upload to uploads.github.com, keyed by the release id, not the tag.
+          release_id=$(printf '%s' "$release" | jq -r .id)
           for pkg in ./*.pkg.tar.zst; do
             curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
               --data-binary "@$pkg" \
-              "$API/repos/$REPO/releases/tags/$TAG/assets?name=$(basename "$pkg")" >/dev/null
+              "https://uploads.github.com/repos/$REPO/releases/$release_id/assets?name=$(basename "$pkg")" >/dev/null
             echo "attached $pkg"
           done
