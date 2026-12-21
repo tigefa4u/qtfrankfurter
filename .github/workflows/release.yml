@@ -43,6 +43,8 @@ jobs:
           chown -R builder .
           su -m builder -c '
             set -euo pipefail
+            # su -m keeps the runner HOME (/github/home), which builder cannot write to.
+            export HOME=/home/builder
             mkdir -p "$HOME/src"
             cp -a . "$HOME/src/qtfrankfurter"
             cd "$HOME/src"
