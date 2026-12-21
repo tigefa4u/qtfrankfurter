@@ -110,8 +110,13 @@ jobs:
               -d "{\"tag_name\":\"$TAG\",\"name\":\"${TAG#v}\",\"generate_release_notes\":true}")
           fi
           # Assets upload to uploads.github.com, keyed by the release id, not the tag.
-          # The archlinux container has no jq, so the id is pulled out with grep.
-          release_id=$(printf '%s' "$release" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+          # The archlinux container has no jq, so the id is pulled out with grep; the
+          # API writes it as "id": 123 with a space, so the pattern allows one.
+          release_id=$(printf '%s' "$release" | grep -oE '"id": *[0-9]+' | head -1 | grep -oE '[0-9]+')
+          if [ -z "$release_id" ]; then
+            echo "could not read the release id from: $release" >&2
+            exit 1
+          fi
           for pkg in ./*.pkg.tar.zst; do
             curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
               --data-binary "@$pkg" \
