@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "Theme.js" as Theme
 
 // A task-manager-shaped window: frameless with an accent border, a workspace
 // sidebar, and the rates table as the main pane, all following the Omarchy
@@ -14,18 +14,38 @@ ApplicationWindow {
     minimumHeight: 460
     visible: true
     title: qsTr("qtfrankfurter")
-    color: theme.background
+    color: win.bg
     flags: Qt.Window | Qt.FramelessWindowHint
-
-    Material.theme: theme.light ? Material.Light : Material.Dark
-    Material.accent: theme.accent
-    Material.background: theme.background
-    Material.foreground: theme.foreground
+    palette.window: win.bg
+    palette.windowText: win.fg
+    palette.base: win.panel
+    palette.text: win.fg
+    palette.button: win.panel
+    palette.buttonText: win.fg
+    palette.highlight: win.accent
+    palette.highlightedText: win.bg
+    palette.mid: win.line
+    palette.placeholderText: win.muted
+    font.family: win.mono
+    font.pixelSize: win.fontSize("body", 12)
 
     Component.onCompleted: backend.refresh()
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property string mono: "monospace"
+    // Surface and type tokens copied from omarchy-task-manager's QML design.
+    property color bg: theme.background
+    property color fg: theme.foreground
+    property color accent: theme.accent
+    property color panel: Qt.tint(bg, Qt.rgba(fg.r, fg.g, fg.b, 0.045))
+    property color line: Qt.tint(bg, Qt.rgba(fg.r, fg.g, fg.b, 0.14))
+    property color muted: Qt.tint(bg, Qt.rgba(fg.r, fg.g, fg.b, 0.65))
+    readonly property var tokens: theme.tokens
+    property real baseSize: Theme.number(tokens, "font.base-size", 12, 8, 32)
+    property real layoutScale: Math.max(1, win.fontSize("body", 12) / 12)
+    function fontSize(name, fallback) {
+        return Theme.number(tokens, "font." + name, fallback * baseSize / 12, 8, 48)
+    }
     // The page shows one pane at a time.
     property string page: backend.preference("page", "overview")
     property bool sidebarOpen: backend.preference("sidebar", "true") === "true"
@@ -143,8 +163,8 @@ ApplicationWindow {
 
     // Frameless window chrome: a title bar to drag by, and a grip to resize by.
     header: Rectangle {
-        height: 52
-        color: win.color
+        height: 44 * win.layoutScale + 12
+        color: win.bg
         MouseArea {
             anchors.fill: parent
             onPressed: win.startSystemMove()
@@ -158,32 +178,30 @@ ApplicationWindow {
             ToolButton {
                 objectName: "sidebarToggle"
                 text: "☰"
+                focusPolicy: Qt.NoFocus
                 onClicked: {
                     win.sidebarOpen = !win.sidebarOpen;
                     backend.savePreference("sidebar", win.sidebarOpen ? "true" : "false");
                 }
             }
-            Label {
+            PlainLabel {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: qsTr("QTFRANKFURTER")
                 elide: Text.ElideRight
-                color: theme.accent
+                color: win.accent
                 font.family: win.mono
                 font.bold: true
                 font.letterSpacing: 1
             }
-            Button {
+            PanelButton {
                 text: qsTr("Convert")
-                flat: true
-                Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
                 onClicked: goTo(win.page === "convert" ? "overview" : "convert")
             }
-            Button {
+            PanelButton {
+                objectName: "refreshButton"
                 text: qsTr("Refresh now")
-                flat: true
-                Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
                 onClicked: backend.refresh()
             }
@@ -195,13 +213,14 @@ ApplicationWindow {
             width: 40
             text: "×"
             font.pixelSize: 22
+            focusPolicy: Qt.NoFocus
             onClicked: win.close()
         }
         Rectangle {
             anchors.bottom: parent.bottom
             width: parent.width
             height: 1
-            color: theme.colors.selection
+            color: win.line
         }
     }
 
@@ -211,7 +230,7 @@ ApplicationWindow {
         anchors.fill: parent
         color: "transparent"
         border.width: 2
-        border.color: theme.accent
+        border.color: win.accent
         MouseArea {
             // The frame must not swallow clicks meant for what is under it.
             anchors.fill: parent
@@ -227,10 +246,10 @@ ApplicationWindow {
         height: 18
         cursorShape: Qt.SizeFDiagCursor
         onPressed: win.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
-        Label {
+        PlainLabel {
             anchors.centerIn: parent
             text: "◢"
-            color: theme.colors.muted || theme.foreground
+            color: win.muted
             font.pixelSize: 12
         }
     }
@@ -249,23 +268,32 @@ ApplicationWindow {
             Rectangle {
                 id: sidebar
                 visible: win.sidebarOpen
-                Layout.preferredWidth: 216
+                Layout.preferredWidth: 184 * win.layoutScale
                 Layout.fillHeight: true
-                color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g,
-                                                        theme.foreground.b, 0.04))
+                color: win.panel
 
-                ColumnLayout {
+                ScrollView {
+                    id: sidebarScroll
                     anchors.fill: parent
                     anchors.margins: 12
-                    spacing: 6
+                    contentWidth: availableWidth
+                    clip: true
 
-                    Label {
-                        text: qsTr("WORKSPACE")
-                        color: theme.colors.muted || theme.foreground
-                        font.family: win.mono
-                        font.pixelSize: 11
-                        font.letterSpacing: 1
-                    }
+                    ColumnLayout {
+                        width: sidebarScroll.availableWidth
+                        height: Math.max(sidebarScroll.availableHeight, implicitHeight)
+                        spacing: 6
+
+                        PlainLabel {
+                            text: qsTr("WORKSPACE")
+                            color: win.muted
+                            font.family: win.mono
+                            font.pixelSize: win.fontSize("body-small", 11)
+                            font.bold: true
+                            font.letterSpacing: 1.3
+                            Layout.topMargin: 14
+                            Layout.bottomMargin: 10
+                        }
 
                     Repeater {
                         model: [
@@ -277,64 +305,74 @@ ApplicationWindow {
                             required property var modelData
                             objectName: "sidebar-" + modelData.page
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 34
+                            Layout.minimumHeight: 34
+                            Layout.preferredHeight: 36 * win.layoutScale
                             text: modelData.mark + "   " + modelData.name
                             checkable: true
                             checked: win.page === modelData.page
-                            flat: true
-                            Material.roundedScale: theme.radius
+                            hoverEnabled: true
                             onClicked: goTo(modelData.page)
-                            contentItem: Label {
-                                leftPadding: 10
+                            contentItem: PlainLabel {
+                                leftPadding: 12
                                 text: pageButton.text
                                 font.family: win.mono
                                 font.bold: pageButton.checked
-                                color: pageButton.checked ? theme.accent : theme.foreground
+                                color: pageButton.checked ? win.accent : win.fg
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
                             }
                             background: Rectangle {
-                                radius: Math.min(4, theme.radius)
+                                radius: theme.radius
                                 color: pageButton.checked
-                                    ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g,
-                                                                        theme.accent.b, 0.12))
-                                    : "transparent"
+                                    ? Qt.tint(win.bg, Qt.rgba(win.accent.r, win.accent.g,
+                                                               win.accent.b, 0.12))
+                                    : pageButton.hovered
+                                        ? Qt.tint(win.bg, Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08))
+                                        : "transparent"
+                                border.width: pageButton.activeFocus ? 1 : 0
+                                border.color: pageButton.activeFocus ? win.accent : "transparent"
                             }
                         }
                     }
 
                     Item { Layout.fillHeight: true }
 
-                    Label {
+                    PlainLabel {
                         text: qsTr("Base currency")
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                         font.family: win.mono
-                        font.pixelSize: 12
+                        font.pixelSize: win.fontSize("body", 12)
                     }
                     ComboBox {
                         id: baseBox
+                        objectName: "baseBox"
                         Layout.fillWidth: true
-                        Material.roundedScale: theme.radius
+                        font.family: win.mono
                         model: {
-                            const list = ["USD", "EUR", "GBP", "JPY", "CNY", "SGD", "AUD", "CHF"];
-                            if (list.indexOf(backend.base) < 0)
-                                list.unshift(backend.base);
-                            return list;
+                            const codes = [];
+                            for (let i = 0; i < backend.currencies.length; ++i) {
+                                const code = backend.currencies[i].code;
+                                if (codes.indexOf(code) < 0)
+                                    codes.push(code);
+                            }
+                            if (codes.indexOf(backend.base) < 0)
+                                codes.unshift(backend.base);
+                            return codes;
                         }
-                        Component.onCompleted: currentIndex = Math.max(0, model.indexOf(backend.base))
+                        currentIndex: Math.max(0, model.indexOf(backend.base))
                         onActivated: backend.base = currentText
                     }
 
-                    Label {
+                    PlainLabel {
                         text: qsTr("Range")
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                         font.family: win.mono
-                        font.pixelSize: 12
+                        font.pixelSize: win.fontSize("body", 12)
                     }
                     ComboBox {
                         id: rangeBox
                         Layout.fillWidth: true
-                        Material.roundedScale: theme.radius
+                        font.family: win.mono
                         // Past 90 days the backend asks for monthly bars, so a
                         // five-year range stays a readable 60 points.
                         readonly property var days: [7, 30, 90, 365, 1825]
@@ -345,16 +383,16 @@ ApplicationWindow {
                     }
 
                     // The live range, one date, or a from-to span the user picks.
-                    Label {
+                    PlainLabel {
                         text: qsTr("Show")
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                         font.family: win.mono
-                        font.pixelSize: 12
+                        font.pixelSize: win.fontSize("body", 12)
                     }
                     ComboBox {
                         id: modeBox
                         Layout.fillWidth: true
-                        Material.roundedScale: theme.radius
+                        font.family: win.mono
                         readonly property var modes: ["live", "snapshot", "range"]
                         model: [qsTr("Latest"), qsTr("One date"), qsTr("Date range")]
                         Component.onCompleted: currentIndex = Math.max(0, modes.indexOf(backend.mode))
@@ -362,12 +400,12 @@ ApplicationWindow {
                     }
 
                     // A date the API answers for; an empty field reads as today.
-                    Label {
+                    PlainLabel {
                         visible: backend.mode === "snapshot"
                         text: qsTr("Date")
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                         font.family: win.mono
-                        font.pixelSize: 12
+                        font.pixelSize: win.fontSize("body", 12)
                     }
                     TextField {
                         id: snapshotField
@@ -385,12 +423,12 @@ ApplicationWindow {
                         }
                     }
 
-                    Label {
+                    PlainLabel {
                         visible: backend.mode === "range"
                         text: qsTr("From")
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                         font.family: win.mono
-                        font.pixelSize: 12
+                        font.pixelSize: win.fontSize("body", 12)
                     }
                     TextField {
                         id: fromField
@@ -406,12 +444,12 @@ ApplicationWindow {
                                 backend.dateFrom = text;
                         }
                     }
-                    Label {
+                    PlainLabel {
                         visible: backend.mode === "range"
                         text: qsTr("To")
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                         font.family: win.mono
-                        font.pixelSize: 12
+                        font.pixelSize: win.fontSize("body", 12)
                     }
                     TextField {
                         id: toField
@@ -431,22 +469,23 @@ ApplicationWindow {
                     // The history a range can actually draw, from /coverage:
                     // a pair that starts in 2001 says so instead of offering
                     // 1948 and then drawing a gap.
-                    Label {
+                    PlainLabel {
                         objectName: "coverage"
                         visible: backend.earliest.length > 0
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: qsTr("History from %1").arg(backend.earliest.substring(0, 4))
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                         font.family: win.mono
-                        font.pixelSize: 11
+                        font.pixelSize: win.fontSize("body-small", 11)
                     }
-                    Label {
-                        text: qsTr("v0.5.0 · Preview")
-                        color: theme.colors.muted || theme.foreground
-                        font.family: win.mono
-                        font.pixelSize: 11
-                        Layout.topMargin: 10
+                        PlainLabel {
+                            text: qsTr("v0.6.0 · Preview")
+                            color: win.muted
+                            font.family: win.mono
+                            font.pixelSize: win.fontSize("body-small", 11)
+                            Layout.topMargin: 10
+                        }
                     }
                 }
             }
@@ -455,14 +494,14 @@ ApplicationWindow {
                 visible: win.sidebarOpen
                 Layout.fillHeight: true
                 Layout.preferredWidth: 1
-                color: theme.colors.selection
+                color: win.line
             }
 
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 0
-                Layout.margins: 20
+                Layout.margins: 18
                 spacing: 14
 
                 // Heading, and the numbers worth reading from across the room.
@@ -474,60 +513,65 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         spacing: 2
-                        Label {
+                        PlainLabel {
                             Layout.fillWidth: true
                             text: win.page === "convert" ? qsTr("Conversion") : qsTr("Overview")
                             font.family: win.mono
-                            font.pixelSize: 20
+                            font.pixelSize: win.fontSize("heading", 16)
                             font.bold: true
+                            color: win.fg
                             elide: Text.ElideRight
                         }
-                        Label {
+                        PlainLabel {
                             Layout.fillWidth: true
                             text: win.page === "convert"
                                 ? qsTr("Convert from %1 · daily reference rates").arg(backend.base)
                                 : win.historyText
-                            color: theme.colors.muted || theme.foreground
+                            color: win.muted
                             elide: Text.ElideRight
                         }
                     }
 
                     ColumnLayout {
                         spacing: 0
-                        Label {
+                        PlainLabel {
                             text: qsTr("PAIRS")
                             font.family: win.mono
-                            font.pixelSize: 11
-                            font.letterSpacing: 1
-                            color: theme.colors.muted || theme.foreground
+                            font.pixelSize: win.fontSize("body-small", 11)
+                            font.bold: true
+                            font.letterSpacing: 1.3
+                            color: win.muted
                         }
-                        Label {
+                        PlainLabel {
                             objectName: "pairCount"
                             text: String(backend.rows.length)
                             font.family: win.mono
-                            font.pixelSize: 24
+                            font.pixelSize: win.fontSize("display", 24)
+                            color: win.accent
                         }
                     }
 
                     Rectangle {
-                        Layout.preferredHeight: 36
+                        Layout.preferredHeight: 36 * win.layoutScale
                         Layout.preferredWidth: 1
-                        color: theme.colors.selection
+                        color: win.line
                     }
 
                     ColumnLayout {
                         spacing: 0
-                        Label {
+                        PlainLabel {
                             text: qsTr("RANGE %1").arg(win.current ? win.current.quote : "—")
                             font.family: win.mono
-                            font.pixelSize: 11
-                            font.letterSpacing: 1
-                            color: theme.colors.muted || theme.foreground
+                            font.pixelSize: win.fontSize("body-small", 11)
+                            font.bold: true
+                            font.letterSpacing: 1.3
+                            color: win.muted
                         }
-                        Label {
+                        PlainLabel {
                             text: win.current ? win.current.range : "—"
                             font.family: win.mono
-                            font.pixelSize: 18
+                            font.pixelSize: win.fontSize("heading", 16)
+                            color: win.fg
                         }
                     }
                 }
@@ -538,7 +582,7 @@ ApplicationWindow {
                     Layout.fillHeight: win.page === "overview"
                     visible: win.page === "overview"
                     color: "transparent"
-                    border.color: theme.colors.selection
+                    border.color: win.line
                     radius: theme.radius
                     clip: true
 
@@ -547,45 +591,51 @@ ApplicationWindow {
                         anchors.fill: parent
                         spacing: 0
 
-                        RowLayout {
+                        Rectangle {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 12
-                            Layout.rightMargin: 12
-                            Layout.topMargin: 8
-                            Layout.bottomMargin: 8
-                            spacing: 12
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("PAIR")
-                                font.family: win.mono
-                                font.pixelSize: 11
-                                font.letterSpacing: 1
-                                color: theme.colors.muted || theme.foreground
+                            Layout.preferredHeight: 40 * win.layoutScale
+                            color: win.panel
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 12
+                                PlainLabel {
+                                    Layout.fillWidth: true
+                                    text: qsTr("PAIR")
+                                    font.family: win.mono
+                                    font.pixelSize: win.fontSize("body-small", 11)
+                                    font.bold: true
+                                    font.letterSpacing: 1.3
+                                    color: win.muted
+                                }
+                                PlainLabel {
+                                    Layout.preferredWidth: 110 * win.layoutScale
+                                    text: qsTr("RATE")
+                                    horizontalAlignment: Text.AlignRight
+                                    font.family: win.mono
+                                    font.pixelSize: win.fontSize("body-small", 11)
+                                    font.bold: true
+                                    font.letterSpacing: 1.3
+                                    color: win.muted
+                                }
+                                PlainLabel {
+                                    Layout.preferredWidth: 90 * win.layoutScale
+                                    text: qsTr("DAY")
+                                    horizontalAlignment: Text.AlignRight
+                                    font.family: win.mono
+                                    font.pixelSize: win.fontSize("body-small", 11)
+                                    font.bold: true
+                                    font.letterSpacing: 1.3
+                                    color: win.muted
+                                }
+                                Item { Layout.preferredWidth: 130 * win.layoutScale }
                             }
-                            Label {
-                                Layout.preferredWidth: 110
-                                text: qsTr("RATE")
-                                horizontalAlignment: Text.AlignRight
-                                font.family: win.mono
-                                font.pixelSize: 11
-                                font.letterSpacing: 1
-                                color: theme.colors.muted || theme.foreground
-                            }
-                            Label {
-                                Layout.preferredWidth: 90
-                                text: qsTr("DAY")
-                                horizontalAlignment: Text.AlignRight
-                                font.family: win.mono
-                                font.pixelSize: 11
-                                font.letterSpacing: 1
-                                color: theme.colors.muted || theme.foreground
-                            }
-                            Item { Layout.preferredWidth: 130 }
                         }
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 1
-                            color: theme.colors.selection
+                            color: win.line
                         }
 
                         ListView {
@@ -602,19 +652,26 @@ ApplicationWindow {
                             delegate: Rectangle {
                                 required property var modelData
                                 required property int index
+                                property bool hovered: false
                                 width: ListView.view.width
-                                height: 52
-                                // A tint of the accent reads in both light and dark
-                                // themes; the theme's selection colour can leave the
-                                // muted second line unreadable.
+                                height: 52 * win.layoutScale
                                 color: index === win.selected
-                                    ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g,
-                                                                        theme.accent.b,
-                                                                        theme.light ? 0.16 : 0.14))
-                                    : "transparent"
+                                    ? Qt.tint(win.bg, Qt.rgba(win.accent.r, win.accent.g,
+                                                               win.accent.b, 0.15))
+                                    : hovered ? win.panel : "transparent"
 
+                                Rectangle {
+                                    width: 3
+                                    height: parent.height
+                                    color: win.accent
+                                    visible: index === win.selected
+                                    z: 1
+                                }
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
+                                    onEntered: parent.hovered = true
+                                    onExited: parent.hovered = false
                                     onClicked: win.selected = index
                                     onDoubleClicked: backend.copyRate(index)
                                 }
@@ -628,7 +685,7 @@ ApplicationWindow {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 0
-                                        Label {
+                                        PlainLabel {
                                             Layout.fillWidth: true
                                             text: backend.base + " / " + modelData.quote
                                                   + (modelData.partial && modelData.start.length
@@ -637,36 +694,37 @@ ApplicationWindow {
                                             font.family: win.mono
                                             elide: Text.ElideRight
                                         }
-                                        Label {
+                                        PlainLabel {
                                             Layout.fillWidth: true
                                             text: modelData.name
                                             font.family: win.mono
-                                            font.pixelSize: 11
+                                            font.pixelSize: win.fontSize("body-small", 11)
                                             elide: Text.ElideRight
-                                            color: theme.colors.muted || theme.foreground
+                                            color: win.muted
                                         }
                                     }
-                                    Label {
-                                        Layout.preferredWidth: 110
+                                    PlainLabel {
+                                        Layout.preferredWidth: 110 * win.layoutScale
                                         text: modelData.rateText
                                         horizontalAlignment: Text.AlignRight
                                         font.family: win.mono
                                     }
-                                    Label {
-                                        Layout.preferredWidth: 90
+                                    PlainLabel {
+                                        Layout.preferredWidth: 90 * win.layoutScale
                                         horizontalAlignment: Text.AlignRight
                                         text: win.changeText(modelData.pct)
                                         font.family: win.mono
-                                        color: modelData.pct === undefined ? (theme.colors.muted || theme.foreground)
+                                        color: modelData.pct === undefined ? win.muted
                                              : modelData.pct > 0 ? theme.colors.green
                                              : modelData.pct < 0 ? theme.colors.red
-                                             : (theme.colors.muted || theme.foreground)
+                                             : win.muted
                                     }
                                     Sparkline {
-                                        Layout.preferredWidth: 130
-                                        Layout.preferredHeight: 34
+                                        Layout.preferredWidth: 130 * win.layoutScale
+                                        Layout.preferredHeight: 34 * win.layoutScale
                                         points: modelData.points
                                         ink: modelData.pct < 0 ? theme.colors.red : theme.colors.green
+                                        grid: win.line
                                     }
                                 }
                             }
@@ -676,7 +734,7 @@ ApplicationWindow {
 
                     // An empty table says why, never blank. It sits over the
                     // rows as a sibling of the layout, so it isn't a layout child.
-                    Label {
+                    PlainLabel {
                         objectName: "emptyMessage"
                         anchors.centerIn: parent
                         width: parent.width - 48
@@ -684,7 +742,7 @@ ApplicationWindow {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         text: backend.busy ? qsTr("Fetching rates…") : win.status
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                     }
                 }
 
@@ -699,9 +757,9 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 10
 
-                        Label {
+                        PlainLabel {
                             text: qsTr("Amount")
-                            color: theme.colors.muted || theme.foreground
+                            color: win.muted
                             font.family: win.mono
                         }
                         TextField {
@@ -719,9 +777,9 @@ ApplicationWindow {
                                 }
                             }
                         }
-                        Label {
+                        PlainLabel {
                             text: backend.base
-                            color: theme.accent
+                            color: win.accent
                             font.family: win.mono
                             font.bold: true
                         }
@@ -733,23 +791,14 @@ ApplicationWindow {
                             Layout.preferredWidth: 140
                             placeholderText: qsTr("e.g. CHF")
                             font.family: win.mono
-                            maximumLength: 3
+                            maximumLength: 8
                             onTextEdited: text = text.toUpperCase()
                             onAccepted: win.commitAdd()
                         }
-                        Button {
+                        PanelButton {
                             text: qsTr("Add")
-                            highlighted: true
-                            Material.roundedScale: theme.radius
                             focusPolicy: Qt.NoFocus
                             onClicked: win.commitAdd()
-                            contentItem: Label {
-                                text: qsTr("Add")
-                                font.family: win.mono
-                                color: theme.accentForeground
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
                         }
                     }
 
@@ -758,7 +807,7 @@ ApplicationWindow {
                         Layout.leftMargin: 12
                         Layout.rightMargin: 12
                         Layout.preferredHeight: 1
-                        color: theme.colors.selection
+                        color: win.line
                     }
 
                     ListView {
@@ -772,29 +821,29 @@ ApplicationWindow {
                         delegate: RowLayout {
                             required property var modelData
                             width: ListView.view.width
-                            height: 44
+                            height: 44 * win.layoutScale
                             spacing: 10
 
-                            Label {
+                            PlainLabel {
                                 Layout.preferredWidth: 56
                                 text: modelData.quote
-                                color: theme.accent
+                                color: win.accent
                                 font.family: win.mono
                                 font.bold: true
                             }
-                            Label {
+                            PlainLabel {
                                 Layout.fillWidth: true
                                 text: (modelData.symbol ? modelData.symbol + " " : "")
                                       + win.amountText(win.amount * modelData.rate)
                                 font.family: win.mono
-                                font.pixelSize: 17
+                                font.pixelSize: win.fontSize("heading", 16)
                                 elide: Text.ElideRight
                             }
-                            Label {
+                            PlainLabel {
                                 text: "1 " + backend.base + " = " + modelData.rateText
-                                color: theme.colors.muted || theme.foreground
+                                color: win.muted
                                 font.family: win.mono
-                                font.pixelSize: 11
+                                font.pixelSize: win.fontSize("body-small", 11)
                             }
                             ToolButton {
                                 text: "✕"
@@ -805,13 +854,13 @@ ApplicationWindow {
                     }
 
                     // Nothing to convert says how to add a pair, never blank.
-                    Label {
+                    PlainLabel {
                         Layout.fillWidth: true
                         visible: backend.rows.length === 0
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         text: qsTr("Add a pair to convert into")
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
                     }
                 }
 
@@ -819,48 +868,41 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
-                    color: theme.colors.selection
+                    color: win.line
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    Label {
+                    PlainLabel {
                         objectName: "status"
                         Layout.fillWidth: true
                         text: win.status + (backend.updated.length ? " · " + backend.updated : "")
                         elide: Text.ElideRight
-                        color: theme.colors.muted || theme.foreground
+                        color: win.muted
+                        font.pixelSize: win.fontSize("body-small", 11)
                     }
-                    Button {
+                    PanelButton {
                         text: qsTr("Add")
-                        flat: true
                         visible: win.page === "overview"
-                        Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
                         onClicked: addDialog.open()
                     }
-                    Button {
+                    PanelButton {
                         text: qsTr("Sources")
-                        flat: true
                         visible: win.page === "overview"
-                        Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
                         enabled: win.current !== null
                         onClicked: win.showSources()
                     }
-                    Button {
+                    PanelButton {
                         text: qsTr("Copy rate")
-                        flat: true
-                        Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
                         enabled: win.current !== null
                         onClicked: backend.copyRate(win.selected)
                     }
-                    Button {
+                    PanelButton {
                         text: qsTr("Copy CSV")
-                        flat: true
-                        Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
                         onClicked: backend.copyCsv()
                     }
@@ -882,10 +924,9 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         title: qsTr("Add a pair")
-        Material.roundedScale: theme.radius
         background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection || theme.foreground
+            color: win.bg
+            border.color: win.line
             radius: theme.radius
         }
         standardButtons: Dialog.Ok | Dialog.Cancel
@@ -904,7 +945,7 @@ ApplicationWindow {
             objectName: "codeField"
             implicitWidth: 320
             placeholderText: qsTr("ISO code, for example CHF")
-            maximumLength: 3
+            maximumLength: 8
             onTextEdited: text = text.toUpperCase()
             onAccepted: addDialog.accept()
         }
@@ -917,12 +958,11 @@ ApplicationWindow {
         objectName: "sourcesDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
-        width: Math.min(win.width - 60, 760)
+        width: Math.min(win.width - 60, 760 * win.layoutScale)
         title: qsTr("Sources for %1").arg(backend.sourcesQuote)
-        Material.roundedScale: theme.radius
         background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection || theme.foreground
+            color: win.bg
+            border.color: win.line
             radius: theme.radius
         }
         standardButtons: Dialog.Close
@@ -931,27 +971,27 @@ ApplicationWindow {
         ColumnLayout {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
-            implicitWidth: 680
+            implicitWidth: 680 * win.layoutScale
             spacing: 8
 
-            Label {
+            PlainLabel {
                 Layout.fillWidth: true
                 text: qsTr("Aggregate %1 · %2 · %3 of %4 sources older than it")
                           .arg(backend.sources.rateText !== undefined ? backend.sources.rateText : "—")
                           .arg(backend.sources.date !== undefined ? backend.sources.date : "—")
                           .arg(backend.sources.staleCount !== undefined ? backend.sources.staleCount : 0)
                           .arg(backend.sources.count !== undefined ? backend.sources.count : 0)
-                color: theme.colors.muted || theme.foreground
+                color: win.muted
                 font.family: win.mono
-                font.pixelSize: 11
+                font.pixelSize: win.fontSize("body-small", 11)
                 wrapMode: Text.Wrap
             }
 
             ListView {
                 objectName: "sourcesList"
                 Layout.fillWidth: true
-                Layout.preferredWidth: 680
-                Layout.preferredHeight: Math.min(380, Math.max(84, (backend.sources.count || 0) * 42))
+                Layout.preferredWidth: 680 * win.layoutScale
+                Layout.preferredHeight: Math.min(380 * win.layoutScale, Math.max(84 * win.layoutScale, (backend.sources.count || 0) * 42 * win.layoutScale))
                 clip: true
                 model: backend.sources.list !== undefined ? backend.sources.list : []
                 ScrollBar.vertical: ScrollBar {}
@@ -959,10 +999,10 @@ ApplicationWindow {
                 delegate: Rectangle {
                     required property var modelData
                     width: ListView.view.width
-                    height: 42
+                    height: 42 * win.layoutScale
                     radius: Math.min(4, theme.radius)
                     color: backend.providerFilter === modelData.key
-                        ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14))
+                        ? Qt.tint(win.bg, Qt.rgba(win.accent.r, win.accent.g, win.accent.b, 0.14))
                         : "transparent"
 
                     MouseArea {
@@ -980,7 +1020,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             spacing: 0
-                            Label {
+                            PlainLabel {
                                 Layout.fillWidth: true
                                 text: modelData.name
                                 elide: Text.ElideRight
@@ -989,36 +1029,36 @@ ApplicationWindow {
                             // What kind of number this bank publishes, in the
                             // bank's country: "transaction · ID" reads honestly
                             // next to a reference rate.
-                            Label {
+                            PlainLabel {
                                 Layout.fillWidth: true
                                 visible: modelData.rateType !== undefined
                                 text: [modelData.rateType, modelData.country].filter(function (x) { return x; }).join(" · ")
-                                color: theme.colors.muted || theme.foreground
+                                color: win.muted
                                 font.family: win.mono
-                                font.pixelSize: 10
+                                font.pixelSize: win.fontSize("caption", 10)
                                 elide: Text.ElideRight
                             }
                         }
-                        Label {
+                        PlainLabel {
                             text: modelData.rateText
                             horizontalAlignment: Text.AlignRight
-                            Layout.preferredWidth: 100
+                            Layout.preferredWidth: 100 * win.layoutScale
                             font.family: win.mono
                         }
-                        Label {
-                            Layout.preferredWidth: 88
+                        PlainLabel {
+                            Layout.preferredWidth: 88 * win.layoutScale
                             text: modelData.date
-                            color: modelData.stale ? theme.colors.orange : (theme.colors.muted || theme.foreground)
+                            color: modelData.stale ? theme.colors.orange : win.muted
                             font.family: win.mono
-                            font.pixelSize: 11
+                            font.pixelSize: win.fontSize("body-small", 11)
                         }
-                        Label {
-                            Layout.preferredWidth: 44
+                        PlainLabel {
+                            Layout.preferredWidth: 44 * win.layoutScale
                             visible: modelData.stale
                             text: qsTr("older")
                             color: theme.colors.orange
                             font.family: win.mono
-                            font.pixelSize: 11
+                            font.pixelSize: win.fontSize("body-small", 11)
                         }
                         ToolButton {
                             objectName: "sourcePage"
@@ -1038,20 +1078,19 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 spacing: 8
 
-                Label {
+                PlainLabel {
                     Layout.fillWidth: true
                     text: backend.providerFilter.length
                         ? qsTr("Showing %1 by %2").arg(backend.sourcesQuote).arg(win.providerName(backend.providerFilter))
                         : qsTr("Showing the aggregate over every source")
-                    color: theme.colors.muted || theme.foreground
+                    color: win.muted
                     font.family: win.mono
-                    font.pixelSize: 11
+                    font.pixelSize: win.fontSize("body-small", 11)
                     wrapMode: Text.Wrap
                 }
-                Button {
+                PanelButton {
                     visible: backend.providerFilter.length > 0
                     text: qsTr("Use the aggregate")
-                    Material.roundedScale: theme.radius
                     focusPolicy: Qt.NoFocus
                     onClicked: {
                         backend.providerFilter = "";
@@ -1060,12 +1099,12 @@ ApplicationWindow {
                 }
             }
 
-            Label {
+            PlainLabel {
                 Layout.fillWidth: true
                 visible: (backend.sources.count || 0) === 0
                 horizontalAlignment: Text.AlignHCenter
                 text: backend.sourcesBusy ? qsTr("Fetching sources…") : qsTr("No source data")
-                color: theme.colors.muted || theme.foreground
+                color: win.muted
             }
         }
     }
@@ -1078,8 +1117,8 @@ ApplicationWindow {
         focus: true
         padding: 24
         background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection || theme.foreground
+            color: win.bg
+            border.color: win.line
             radius: theme.radius
         }
 
@@ -1103,14 +1142,14 @@ ApplicationWindow {
                 delegate: RowLayout {
                     required property var modelData
                     spacing: 24
-                    Label {
+                    PlainLabel {
                         Layout.preferredWidth: 120
                         text: modelData.keys
-                        color: theme.accent
+                        color: win.accent
                         font.family: win.mono
                         font.bold: true
                     }
-                    Label { text: modelData.action }
+                    PlainLabel { text: modelData.action }
                 }
             }
         }

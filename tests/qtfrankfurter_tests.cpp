@@ -11,7 +11,6 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
-#include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -32,6 +31,23 @@ int lines(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
 }
+
+struct EnvironmentGuard {
+    QByteArray name;
+    QByteArray old;
+    bool wasSet = false;
+    explicit EnvironmentGuard(const char *key) : name(key) {
+        wasSet = qEnvironmentVariableIsSet(key);
+        old = qgetenv(key);
+    }
+    ~EnvironmentGuard() {
+        if (wasSet)
+            qputenv(name.constData(), old);
+        else
+            qunsetenv(name.constData());
+    }
+    void set(const QByteArray &value) { qputenv(name.constData(), value); }
+};
 
 // The window's item with this objectName. What a Repeater, ListView or Loader
 // makes isn't a QObject child of the window, so findChild never finds it; walk
@@ -229,8 +245,6 @@ class qtfrankfurterTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
-
     void backendReadsTheRates() {
         // The server answers with what the test set, and the request asks for
         // the base and the quote list the app is watching.
@@ -282,8 +296,9 @@ private slots:
         RatesServer server;
         server.respond(kRates);
         Backend backend(server.base(), dir.path() + "/currencies.json");
-        QCOMPARE(backend.currencies().size(), 2);
+        QCOMPARE(backend.currencies().size(), 3);
         QCOMPARE(backend.nameOf("CHF"), QString("Swiss Franc"));
+        QCOMPARE(backend.nameOf("BTC"), QString("Bitcoin"));
 
         backend.addTarget("chf");
         QVERIFY(backend.targets().contains("CHF"));
@@ -301,6 +316,101 @@ private slots:
 
         backend.removeTarget("CHF");
         QVERIFY(!backend.targets().contains("CHF"));
+    }
+
+    void backendAddsAssetsAndHistoricalCurrencies() {
+        // Frankfurter's full catalogue includes crypto, metals, and historical
+        // currencies, not only active three-letter currencies. Adding one must
+        // accept its code, request its metadata, and carry its symbol into rows.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/currencies.json", R"JSON([
+            {"iso_code":"AAVE","name":"Aave","type":"crypto"},
+            {"iso_code":"DEM","name":"German Mark","type":"currency"},
+            {"iso_code":"USD","name":"US Dollar","type":"currency"},
+            {"iso_code":"XAU","name":"Gold (Troy Ounce)","type":"metal"}
+        ])JSON"));
+        RatesServer server;
+        server.respond(R"JSON([
+            {"date":"2026-12-16","base":"USD","quote":"AAVE","rate":0.0001},
+            {"date":"2026-12-17","base":"USD","quote":"AAVE","rate":0.00011}
+        ])JSON");
+        server.route("/currency/AAVE", R"JSON({"iso_code":"AAVE","name":"Aave","symbol":"AAVE",
+            "type":"crypto","start_date":"2020-10-10"})JSON");
+        server.route("/currency/XAU", R"JSON({"iso_code":"XAU","name":"Gold (Troy Ounce)","symbol":"oz t",
+            "type":"metal","start_date":"1968-04-01"})JSON");
+        server.route("/currency/DEM", R"JSON({"iso_code":"DEM","name":"German Mark","symbol":"DM",
+            "type":"currency","start_date":"1948-06-21"})JSON");
+
+        Backend backend(server.base(), dir.path() + "/currencies.json");
+        QCOMPARE(backend.currencies().size(), 4);
+        QCOMPARE(backend.nameOf("AAVE"), QString("Aave"));
+
+        backend.addTarget("aave");
+        QVERIFY(backend.targets().contains("AAVE"));
+        QTRY_COMPARE(backend.symbolOf("AAVE"), QString("AAVE"));
+        QCOMPARE(backend.startOf("AAVE"), QString("2020-10-10"));
+        QVERIFY(!server.lastPathFor("/currency/AAVE").isEmpty());
+        QTRY_COMPARE(backend.rows().size(), 1);
+        QCOMPARE(backend.rows().first().toMap().value("symbol").toString(), QString("AAVE"));
+
+        // A newly chosen asset base also loads its metadata and is accepted by
+        // the rates endpoint.
+        server.clearPaths();
+        backend.setBase("XAU");
+        QTRY_VERIFY(server.lastPathFor("/rates?").contains("base=XAU"));
+        QTRY_COMPARE(backend.symbolOf("XAU"), QString("oz t"));
+        QVERIFY(!server.lastPathFor("/currency/XAU").isEmpty());
+
+        backend.setBase("USD");
+        QTRY_VERIFY(server.lastPathFor("/rates?").contains("base=USD"));
+        backend.addTarget("XAU");
+        QVERIFY(backend.targets().contains("XAU"));
+        backend.addTarget("DEM");
+        QVERIFY(backend.targets().contains("DEM"));
+        QTRY_COMPARE(backend.symbolOf("DEM"), QString("DM"));
+    }
+
+    void backendRetriesCurrencyMetadataOnRefresh() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/currencies.json", R"JSON([
+            {"iso_code":"CHF","name":"Swiss Franc","type":"currency"},
+            {"iso_code":"USD","name":"US Dollar","type":"currency"}
+        ])JSON"));
+        RatesServer server;
+        server.route("/currency/CHF", "[]");
+        server.respond(kRates);
+        Backend backend(server.base(), dir.path() + "/currencies.json");
+        backend.setBase("CHF");
+        QTRY_VERIFY(!server.lastPathFor("/currency/CHF").isEmpty());
+
+        server.route("/currency/CHF", R"JSON({"iso_code":"CHF","symbol":"Fr","start_date":"1948-06-21"})JSON");
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            backend.refresh();
+            return backend.symbolOf("CHF") == QLatin1String("Fr");
+        })(), 5000);
+    }
+
+    void bundledCatalogueCoversCurrenciesAndOtherAssets() {
+        // The catalogue shipped in the binary matches /currencies?scope=all:
+        // every active/historical currency plus metals and crypto assets.
+        QTemporaryDir dir;
+        RatesServer server;
+        server.respond(kRates);
+        Backend backend(server.base(), {}, dir.path() + "/missing.ini");
+        QCOMPARE(backend.currencies().size(), 258);
+        int currencies = 0, assets = 0;
+        for (const QVariant &entry : backend.currencies()) {
+            const QString type = entry.toMap().value("type").toString();
+            if (type == QLatin1String("currency"))
+                ++currencies;
+            else if (type == QLatin1String("metal") || type == QLatin1String("crypto"))
+                ++assets;
+        }
+        QCOMPARE(currencies, 219);
+        QCOMPARE(assets, 39);
+        QCOMPARE(backend.nameOf("DEM"), QString("German Mark"));
+        QCOMPARE(backend.nameOf("XAU"), QString("Gold (Troy Ounce)"));
+        QCOMPARE(backend.nameOf("AAVE"), QString("Aave"));
     }
 
     void backendCopiesItsRates() {
@@ -613,6 +723,54 @@ private slots:
         QVERIFY(theme.light());
     }
 
+    void themeReadsShellOverridesAndTokens() {
+        // Omarchy's shell.toml carries popup surface overrides, the typography
+        // scale, and control chrome tokens. The task manager reads all three.
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"dark\"\n"
+                                                         "accent = \"#aabbcc\"\n"
+                                                         "background = \"#101010\"\n"
+                                                         "foreground = \"#eeeeee\"\n"));
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "[popups]\n"
+                                                         "background = \"#112233\"\n"
+                                                         "text = \"#f0f0f0\"\n"
+                                                         "[font]\n"
+                                                         "base-size = 14\n"
+                                                         "[controls]\n"
+                                                         "normal-fill-alpha = 0.10\n"
+                                                         "normal-border-width = 2\n"));
+        Theme theme(dir.path());
+        QCOMPARE(theme.background(), QColor("#112233"));
+        QCOMPARE(theme.foreground(), QColor("#f0f0f0"));
+        QCOMPARE(theme.tokens().value("font.base-size").toString(), QString("14"));
+        QCOMPARE(theme.tokens().value("controls.normal-fill-alpha").toString(), QString("0.10"));
+        QCOMPARE(theme.tokens().value("controls.normal-border-width").toString(), QString("2"));
+    }
+
+    void themeResolvesStateThenLegacyConfig() {
+        QTemporaryDir state, emptyState, config;
+        QVERIFY(QDir(state.path()).mkpath("omarchy/current/theme"));
+        QVERIFY(QDir(config.path()).mkpath("omarchy/current/theme"));
+        QVERIFY(write(state.path() + "/omarchy/current/theme/colors.toml",
+                      "mode = \"dark\"\nbackground = \"#111111\"\naccent = \"#aaaaaa\"\nforeground = \"#ffffff\"\n"));
+        QVERIFY(write(config.path() + "/omarchy/current/theme/colors.toml",
+                      "mode = \"dark\"\nbackground = \"#222222\"\naccent = \"#bbbbbb\"\nforeground = \"#eeeeee\"\n"));
+        EnvironmentGuard stateEnv("XDG_STATE_HOME");
+        EnvironmentGuard configEnv("XDG_CONFIG_HOME");
+        stateEnv.set(state.path().toUtf8());
+        configEnv.set(config.path().toUtf8());
+        {
+            Theme theme;
+            QCOMPARE(theme.background(), QColor("#111111"));
+        }
+        stateEnv.set(emptyState.path().toUtf8());
+        {
+            Theme theme;
+            QCOMPARE(theme.background(), QColor("#222222"));
+        }
+    }
+
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
         // The fake Hyprland lives outside the theme directory, whose changes
         // the Theme also follows.
@@ -778,7 +936,21 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(write(dir.path() + "/currencies.json", R"([{"iso_code":"EUR","name":"Euro","type":"currency"},
                                                              {"iso_code":"IDR","name":"Indonesian Rupiah","type":"currency"},
-                                                             {"iso_code":"CHF","name":"Swiss Franc","type":"currency"}])"));
+                                                             {"iso_code":"CHF","name":"Swiss Franc","type":"currency"},
+                                                             {"iso_code":"AAVE","name":"Aave","type":"crypto"}])"));
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"dark\"\n"
+                                                         "accent = \"#5de4c7\"\n"
+                                                         "background = \"#10151c\"\n"
+                                                         "foreground = \"#e4f0fb\"\n"
+                                                         "muted = \"#000000\"\n"));
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "[popups]\n"
+                                                         "background = \"#1b1e28\"\n"
+                                                         "text = \"#e4f0fb\"\n"
+                                                         "[font]\n"
+                                                         "base-size = 13\n"
+                                                         "[controls]\n"
+                                                         "normal-fill-alpha = 0.12\n"));
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
@@ -786,6 +958,8 @@ private slots:
         server.respond(kRates);
         server.route("/providers", R"([{"key":"BI","name":"Bank Indonesia"},
                                         {"key":"BOC","name":"Bank of China"}])");
+        server.route("/currency/AAVE", R"({"iso_code":"AAVE","name":"Aave","symbol":"AAVE",
+            "type":"crypto","start_date":"2020-10-10"})");
         server.route("/rate/", R"({"date":"2026-12-17","base":"USD","quote":"IDR","rate":18418,
             "providers":[{"key":"BI","date":"2026-12-17","rate":18417},
                          {"key":"BOC","date":"2026-12-16","rate":18316}]})");
@@ -808,11 +982,31 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
+        // shell.toml popup surfaces and the typography scale reach the window;
+        // the muted color is derived from the foreground like the task manager.
+        QCOMPARE(window->property("bg").value<QColor>(), QColor("#1b1e28"));
+        QCOMPARE(window->property("fg").value<QColor>(), QColor("#e4f0fb"));
+        QCOMPARE(window->property("baseSize").toDouble(), 13.0);
+        QVERIFY(qAbs(window->property("layoutScale").toDouble() - 13.0 / 12.0) < 1e-9);
+        QVERIFY(window->property("muted").value<QColor>() != QColor("#000000"));
+
         // The window fetches on its own, and the table shows both pairs.
         QTRY_COMPARE(backend.rows().size(), 2);
         auto *pairCount = item(window->contentItem(), "pairCount");
         QVERIFY(pairCount);
         QTRY_COMPARE(pairCount->property("text").toString(), QString("2"));
+
+        // The base picker carries the whole catalogue, not only fiat defaults.
+        auto *baseBox = item(window->contentItem(), "baseBox");
+        QVERIFY(baseBox);
+        bool offersAsset = false;
+        for (int i = 0; i < baseBox->property("count").toInt(); ++i) {
+            QString code;
+            QMetaObject::invokeMethod(baseBox, "textAt", Q_RETURN_ARG(QString, code), Q_ARG(int, i));
+            if (code == QLatin1String("AAVE"))
+                offersAsset = true;
+        }
+        QVERIFY(offersAsset);
 
         // Moving down selects EUR, and C copies that row's rate.
         server.clearPaths();
@@ -828,7 +1022,7 @@ private slots:
         auto *helpOverlay = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_Question);
         QTRY_VERIFY(helpOverlay->property("opened").toBool());
-        // A Material popup animates out: `opened` drops at once, `visible` after.
+        // A popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!helpOverlay->property("visible").toBool());
 
@@ -854,6 +1048,39 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!add->property("visible").toBool());
         QVERIFY(backend.targets().contains("CHF"));
+
+        // Four-character crypto codes fit the field and fetch their symbol.
+        QTest::keyClick(window, 'A');
+        QTRY_VERIFY(add->property("opened").toBool());
+        QTest::keyClick(window, 'A');
+        QTest::keyClick(window, 'A');
+        QTest::keyClick(window, 'V');
+        QTest::keyClick(window, 'E');
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!add->property("visible").toBool());
+        QVERIFY(backend.targets().contains("AAVE"));
+        QTRY_COMPARE(backend.symbolOf("AAVE"), QString("AAVE"));
+
+        // Editing shell.toml restyles the open window: popup colors, the type
+        // scale, and PanelButton fills all depend on theme.tokens.
+        auto *refresh = window->findChild<QQuickItem *>("refreshButton");
+        if (!refresh)
+            refresh = item(window->contentItem(), "refreshButton");
+        QVERIFY(refresh);
+        auto *refreshBackground = qobject_cast<QQuickItem *>(refresh->property("background").value<QObject *>());
+        QVERIFY(refreshBackground);
+        const QColor fillBefore = refreshBackground->property("color").value<QColor>();
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "[popups]\n"
+                                                         "background = \"#20242c\"\n"
+                                                         "text = \"#e4f0fb\"\n"
+                                                         "[font]\n"
+                                                         "base-size = 16\n"
+                                                         "[controls]\n"
+                                                         "normal-fill-alpha = 0.50\n"));
+        QTRY_COMPARE(window->property("baseSize").toDouble(), 16.0);
+        QTRY_COMPARE(window->property("bg").value<QColor>(), QColor("#20242c"));
+        QTRY_VERIFY(qAbs(window->property("layoutScale").toDouble() - 16.0 / 12.0) < 1e-9);
+        QTRY_VERIFY(refreshBackground->property("color").value<QColor>() != fillBefore);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

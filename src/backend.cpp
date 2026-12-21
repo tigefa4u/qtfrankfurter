@@ -107,24 +107,29 @@ Backend::Backend(const QUrl &apiBase, const QString &catalog, const QString &set
                 readSources(reply->readAll());
             return;
         }
-        // A sources request never holds up the table, so only the others
-        // report the fetch as finished.
-        m_busy = false;
-        emit busyChanged();
-        if (m_refetch) {
-            m_refetch = false;
-            fetch();
+        // Only /rates owns the busy state and the queued refetch. Background
+        // coverage, currency and provider replies must not clear it early.
+        if (kind == QLatin1String("rates")) {
+            m_busy = false;
+            emit busyChanged();
+            if (m_refetch) {
+                m_refetch = false;
+                fetch();
+            }
         }
         if (reply->error() != QNetworkReply::NoError) {
+            if (kind == QLatin1String("currency"))
+                m_infoAsked.remove(reply->url().path().section('/', -1));
             setStatus("offline", reply->errorString());
             return;
         }
         const QByteArray body = reply->readAll();
         if (kind == QLatin1String("coverage"))
             readCoverage(body);
-        else if (kind == QLatin1String("currency"))
-            readCurrency(body);
-        else if (kind == QLatin1String("providers"))
+        else if (kind == QLatin1String("currency")) {
+            if (!readCurrency(body))
+                m_infoAsked.remove(reply->url().path().section('/', -1));
+        } else if (kind == QLatin1String("providers"))
             readProviders(body);
         else
             read(body);
@@ -154,6 +159,7 @@ void Backend::setBase(const QString &base) {
     m_sourcesQuote.clear();
     emit sourcesChanged();
     rebuildRows();
+    fetchCurrency(base);
     fetchCoverage();
     fetch();
 }
@@ -268,7 +274,9 @@ void Backend::loadCatalog(const QString &path) {
     QVariantList currencies;
     for (const QJsonValue &entry : all) {
         const QJsonObject object = entry.toObject();
-        if (object.value("type").toString() != QLatin1String("currency"))
+        const QString type = object.value("type").toString();
+        if (type != QLatin1String("currency") && type != QLatin1String("metal")
+            && type != QLatin1String("crypto"))
             continue;
         const QString code = object.value("iso_code").toString();
         const QString name = object.value("name").toString();
@@ -278,15 +286,23 @@ void Backend::loadCatalog(const QString &path) {
         currencies.append(QVariantMap{
             {"code", code},
             {"name", name},
+            {"type", type},
             {"symbol", object.value("symbol").toString()},
             {"start", object.value("start_date").toString()},
+            {"end", object.value("end_date").toString()},
         });
     }
+    std::sort(currencies.begin(), currencies.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("code").toString() < b.toMap().value("code").toString();
+    });
     m_currencies = currencies;
     emit currenciesChanged();
 }
 
 void Backend::refresh() {
+    fetchCurrency(m_base);
+    for (const QString &code : m_targets)
+        fetchCurrency(code);
     fetch();
 }
 
@@ -374,11 +390,11 @@ void Backend::fetchCurrency(const QString &code) {
     m_network.get(request(url, "currency"));
 }
 
-void Backend::readCurrency(const QByteArray &body) {
+bool Backend::readCurrency(const QByteArray &body) {
     const QJsonObject object = QJsonDocument::fromJson(body).object();
     const QString code = object.value("iso_code").toString();
     if (code.isEmpty())
-        return;
+        return false;
     m_info.insert(code, QVariantMap{
         {"symbol", object.value("symbol").toString()},
         {"start", object.value("start_date").toString()},
@@ -387,6 +403,7 @@ void Backend::readCurrency(const QByteArray &body) {
     // The table shows a symbol the moment it arrives.
     rebuildRows();
     emit currenciesChanged();
+    return true;
 }
 
 void Backend::readCoverage(const QByteArray &body) {
@@ -526,7 +543,7 @@ void Backend::rebuildRows() {
 
 void Backend::addTarget(const QString &code) {
     const QString upper = code.trimmed().toUpper();
-    if (upper.size() != 3 || !m_names.contains(upper)) {
+    if (!m_names.contains(upper)) {
         setStatus("unknown-currency", upper.isEmpty() ? QStringLiteral("—") : upper);
         return;
     }
@@ -537,6 +554,7 @@ void Backend::addTarget(const QString &code) {
     m_targets << upper;
     emit targetsChanged();
     saveTargets();
+    fetchCurrency(upper);
     fetch();
 }
 

@@ -31,19 +31,19 @@ Then open **qtfrankfurter** from the app launcher, or run `qtfrankfurter`.
 | ? or F1 | Show or hide the shortcuts |
 | Q | Quit |
 
-Double-clicking a row copies its rate. The window follows the Omarchy theme's colours, light or dark, and the Omarchy language live.
+Double-clicking a row copies its rate. The window follows the Omarchy theme's colours, popup surfaces, typography scale and control chrome from `colors.toml` and `shell.toml`, light or dark, and the Omarchy language live.
 
 ## What it does
 
-- A frameless window with the accent frame, a workspace sidebar, and a monospace title, following the Omarchy theme's colours, light or dark.
+- A frameless window with the accent frame, a workspace sidebar, an accented table row, and a monospace title, styled after `tcballard/omarchy-task-manager`'s PanelButton, PlainLabel and derived panel/line/muted palette.
 - **Overview** shows the base currency's rate against each watched pair, the day's change, and a 7/30/90-day/1-year/5-year trend line; past a quarter Frankfurter is asked for weekly bars (`group=week`), and past a year for monthly ones (`group=month`), so a five-year range stays a readable 60 points. **Conversion** turns one amount into every pair.
 - The base currency, the range, the watched pairs, and the page persist between runs (`~/.config/qtfrankfurter/settings.ini`). Ships English, Danish, and Indonesian; it follows the Omarchy language live.
 - **Sources** (`S`) names the central banks behind the selected pair's rate, each with the rate type it publishes (reference, transaction, indicative), its country, and a link to the bank's own page (its terms when it has them, its data page otherwise), plus its own date: a source that published a day earlier than the aggregate is flagged `older`, never passed off as today's. Choosing a bank shows that bank's numbers — the rate, the trend line, and the subtitle all say so — and the choice survives a restart; clearing the filter returns to the aggregate.
 - **Show** picks what the table answers for: the latest range, **one date** (`/rates?date=`), or an explicit **from-to span** (`/rates?from=&to=`), which groups by week past a quarter and by month past a year.
-- Each currency's symbol comes from `/currency/{code}`, so the conversion reads `Rp 18,428` rather than a bare number, and a pair whose history starts after the window says so instead of drawing a flat line.
+- Each currency or asset's symbol comes from `/currency/{code}`, so the conversion reads `Rp 18,428` rather than a bare number, and a pair whose history starts after the window says so instead of drawing a flat line.
 - The range picker starts where `/coverage` says the base currency's history begins, so it never offers years that come back empty.
 - Says what went wrong in the window when the network or the response fails, instead of showing stale numbers as if they were new.
-- Adds and removes pairs from the full 161-currency catalogue Frankfurter serves, and holds USD/EUR/GBP/JPY/CNY/SGD/MYR/AUD by default.
+- Adds and removes pairs from Frankfurter's full catalogue of 219 currencies and 39 other assets (metals and crypto), and holds USD/EUR/GBP/JPY/CNY/SGD/MYR/AUD by default.
 - Copies a rate as `1 USD = 18412 IDR (2026-12-17)`, or the whole set as CSV, to the clipboard.
 - Reads rates over the network in the background, never on the GUI thread, so the window stays responsive while it fetches.
 

@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -41,11 +42,71 @@ double luminance(const QColor &c) {
     return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
 }
 
+bool hasThemeFiles(const QString &root) {
+    return QFileInfo::exists(root + "/theme/colors.toml") || QFileInfo::exists(root + "/theme/shell.toml")
+           || QFileInfo::exists(root + "/colors.toml") || QFileInfo::exists(root + "/shell.toml");
+}
+
+QString defaultCurrentRoot() {
+    const QString configuredState = qEnvironmentVariable("XDG_STATE_HOME");
+    const QString state = QDir::isAbsolutePath(configuredState) ? configuredState : QDir::homePath() + "/.local/state";
+    const QString configuredConfig = qEnvironmentVariable("XDG_CONFIG_HOME");
+    const QString config = QDir::isAbsolutePath(configuredConfig) ? configuredConfig : QDir::homePath() + "/.config";
+    const QString current = state + "/omarchy/current";
+    const QString legacy = config + "/omarchy/current";
+    if (!hasThemeFiles(current) && hasThemeFiles(legacy))
+        return legacy;
+    return current;
+}
+
+bool isHexColor(const QString &value) {
+    static const QRegularExpression hex("^#[0-9a-fA-F]{6}$");
+    return hex.match(value).hasMatch();
+}
+
+// The subset of shell.toml Omarchy's own panels use: sections, simple scalar
+// values, and comments. Keys become section.key, as the task manager exposes
+// them to QML.
+QVariantMap readShellTokens(const QString &path) {
+    QVariantMap tokens;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return tokens;
+    QString section;
+    while (!file.atEnd()) {
+        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        if (line.startsWith('[') && line.endsWith(']')) {
+            section = line.mid(1, line.size() - 2).trimmed();
+            continue;
+        }
+        const int equals = line.indexOf('=');
+        if (equals < 0)
+            continue;
+        const QString key = line.left(equals).trimmed();
+        const QString raw = line.mid(equals + 1).trimmed();
+        if (key.isEmpty())
+            continue;
+        QString value;
+        if (raw.startsWith('"') || raw.startsWith('\'')) {
+            const QChar quote = raw.at(0);
+            const int end = raw.indexOf(quote, 1);
+            value = end < 0 ? raw.mid(1) : raw.mid(1, end - 1);
+        } else {
+            const int comment = raw.indexOf('#');
+            value = (comment < 0 ? raw : raw.left(comment)).trimmed();
+        }
+        tokens.insert(section.isEmpty() ? key : section + '.' + key, value);
+    }
+    return tokens;
+}
+
 } // namespace
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+      m_directory(directory.isEmpty() ? defaultCurrentRoot() : directory) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -181,6 +242,15 @@ QVariantMap Theme::colors() const {
     return colors;
 }
 
+QString Theme::themeDirectory() const {
+    const QString nested = m_directory + "/theme";
+    if (QFileInfo::exists(nested + "/colors.toml") || QFileInfo::exists(nested + "/shell.toml"))
+        return nested;
+    if (QFileInfo::exists(m_directory + "/colors.toml") || QFileInfo::exists(m_directory + "/shell.toml"))
+        return m_directory;
+    return nested;
+}
+
 // Black or white, whichever reads on the accent (WCAG relative luminance).
 QColor Theme::accentForeground() const {
     return luminance(accent()) > .179 ? QColor("black") : QColor("white");
@@ -194,20 +264,35 @@ void Theme::reload() {
     // A theme switch replaces symlinks and files, so watch the parents too and
     // re-arm after every change. Watching the nearest existing ancestor means
     // installing Omarchy later works without restarting the app.
+    const QString directory = themeDirectory();
     QString ancestor = m_directory;
     while (!QFileInfo::exists(ancestor) && ancestor != "/")
         ancestor = QFileInfo(ancestor).absolutePath();
     QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", m_directory + "/theme/colors.toml"};
+                           m_directory + "/theme", directory, directory + "/colors.toml",
+                           directory + "/shell.toml"};
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light) {
-        m_colors = palette.colors;
+    const Palette palette = readThemeColors(directory + "/colors.toml");
+    QHash<QString, QColor> colors = palette.colors;
+    const QVariantMap tokens = readShellTokens(directory + "/shell.toml");
+    // Omarchy lets shell.toml override popup surfaces when the base palette is
+    // complete. Keep the mode from colors.toml, as the task manager does.
+    if (colors.contains("background") && colors.contains("foreground") && colors.contains("accent")) {
+        const QString popupBackground = tokens.value("popups.background").toString();
+        if (isHexColor(popupBackground))
+            colors.insert("background", QColor(popupBackground));
+        const QString popupText = tokens.value("popups.text").toString();
+        if (isHexColor(popupText))
+            colors.insert("foreground", QColor(popupText));
+    }
+    const bool light = colors.isEmpty() ? false : palette.light;
+    if (colors != m_colors || tokens != m_tokens || light != m_light) {
+        m_colors = colors;
+        m_tokens = tokens;
         m_light = light;
         emit changed();
     }

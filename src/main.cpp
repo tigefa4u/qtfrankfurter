@@ -6,7 +6,6 @@
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QTimer>
@@ -19,15 +18,13 @@
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("qtfrankfurter");
-    app.setApplicationVersion("0.5.0");
+    app.setApplicationVersion("0.6.0");
 
     // Matches the window to qtfrankfurter.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
     app.setDesktopFileName("qtfrankfurter");
     app.setWindowIcon(QIcon::fromTheme("qtfrankfurter", QIcon(":/qtfrankfurter.svg")));
-
-    QQuickStyle::setStyle("Material");
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.

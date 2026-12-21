@@ -1,7 +1,10 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="PanelButton.qml">PanelButton.qml</file>
+        <file alias="PlainLabel.qml">PlainLabel.qml</file>
         <file alias="Sparkline.qml">Sparkline.qml</file>
+        <file alias="Theme.js">Theme.js</file>
         <file alias="currencies.json">currencies.json</file>
         <file alias="qtfrankfurter.svg">../share/qtfrankfurter.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>

@@ -122,7 +122,7 @@ private:
     void fetchProviders();
     void fetchCurrency(const QString &code);
     void read(const QByteArray &body);
-    void readCurrency(const QByteArray &body);
+    bool readCurrency(const QByteArray &body);
     void readCoverage(const QByteArray &body);
     void readSources(const QByteArray &body);
     void readProviders(const QByteArray &body);
