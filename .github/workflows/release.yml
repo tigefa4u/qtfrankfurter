@@ -58,7 +58,7 @@ jobs:
           license=(MIT)
           depends=(hicolor-icon-theme qt6-base qt6-declarative)
           makedepends=(cmake)
-          source=("$pkgname/$pkgver.tar.gz::$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz")
+          source=("$pkgname-$pkgver.tar.gz::$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz")
           sha256sums=(SKIP)
 
           build() {
