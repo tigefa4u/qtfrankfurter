@@ -95,12 +95,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          API: ${{ github.api_url }}
         run: |
           set -euo pipefail
-          # The release usually already exists (created with the tag); only draft one
-          # when the tag has no release yet.
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
+          # The archlinux container has no gh, so the release is managed through the
+          # REST API with curl. The release usually already exists (created with the
+          # tag); only draft one when the tag has no release yet.
+          if ! curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$API/repos/$REPO/releases/tags/$TAG" >/dev/null; then
             # Existing releases title themselves without the leading v (0.6.0 for tag v0.6.0).
-            gh release create "$TAG" --title "${TAG#v}" --generate-notes
+            curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$API/repos/$REPO/releases" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"${TAG#v}\",\"generate_release_notes\":true}" >/dev/null
           fi
-          gh release upload "$TAG" ./*.pkg.tar.zst --clobber
+          # Upload each package; --data-binary with the octet-stream content type.
+          for pkg in ./*.pkg.tar.zst; do
+            curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary "@$pkg" \
+              "$API/repos/$REPO/releases/tags/$TAG/assets?name=$(basename "$pkg")" >/dev/null
+            echo "attached $pkg"
+          done
