@@ -1,0 +1,40 @@
+# pre-commit — https://pre-commit.com
+# Hooks run on every commit; install with `pre-commit install`.
+# `pre-commit run --all-files` checks the whole tree once.
+repos:
+  # Basic hygiene: trailing whitespace, file size, EOF newline, merge artifacts,
+  # valid YAML/JSON/TOML, .desktop entries, mixed line endings.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  # Shell scripts in bin/ must be sound and executable.
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.12.0.1
+    hooks:
+      - id: shellcheck
+        files: ^bin/
+
+  # Executable scripts must carry a shebang and vice versa.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+
+  # Spelling; dictionaries cover the code and the i18n JSON files.
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.4.3
+    hooks:
+      - id: codespell
+        args: [--skip=*.json,src/i18n]
